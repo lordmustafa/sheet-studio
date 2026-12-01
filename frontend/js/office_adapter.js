@@ -21,16 +21,16 @@
       tabPivot: "التجميع",
       tabCharts: "الرسوم",
       allSheets: "كل شيتات الملف المفتوح",
-      templatesBtn: "📋 قوالب جاهزة",
-      newSheetBtn: "+ شيت جديد",
+      templatesBtn: "قوالب جاهزة",
+      newSheetBtn: "شيت جديد",
       rowsComparison: "مقارنة السجلات بين الشيتات",
       renameSheetTip: "إعادة تسمية الشيت",
       dupSheetTip: "نسخ الشيت",
       delSheetTip: "حذف الشيت",
       searchPh: "ابحث في كل أعمدة الشيت...",
-      addRowBtn: "+ سجل",
-      lookupBtn: "⚡ ربط Lookup",
-      addColBtn: "+ عمود / معادلة",
+      addRowBtn: "سجل",
+      lookupBtn: "ربط Lookup",
+      addColBtn: "عمود / معادلة",
       filterBtn: "تصفية",
       cleanBtn: "تنظيف",
       delSelBtn: "حذف المحدد",
@@ -77,16 +77,16 @@
       tabPivot: "Pivot",
       tabCharts: "Charts",
       allSheets: "All Open Workbook Sheets",
-      templatesBtn: "📋 Templates",
-      newSheetBtn: "+ New Sheet",
+      templatesBtn: "Templates",
+      newSheetBtn: "New Sheet",
       rowsComparison: "Rows Comparison Across Sheets",
       renameSheetTip: "Rename Sheet",
       dupSheetTip: "Duplicate Sheet",
       delSheetTip: "Delete Sheet",
       searchPh: "Search across all columns...",
-      addRowBtn: "+ Row",
-      lookupBtn: "⚡ Lookup",
-      addColBtn: "+ Col / Formula",
+      addRowBtn: "Row",
+      lookupBtn: "Lookup",
+      addColBtn: "Col / Formula",
       filterBtn: "Filter",
       cleanBtn: "Clean",
       delSelBtn: "Delete Selected",
@@ -1746,7 +1746,7 @@
               <button type="button" class="btn btn-primary btn-sm btn-use-tpl" data-addin-use-tpl="${esc(tpl.id)}">
                 ${state.isExcelHost ? msg("إدراج الشيتات في Excel", "Insert in Excel") : msg("ابدأ الاستخدام", "Use Template")}
               </button>
-              <button type="button" class="btn btn-secondary btn-sm" data-addin-dl-tpl="${esc(tpl.id)}" title="Download XLSX">⬇ XLSX</button>
+              <button type="button" class="btn btn-secondary btn-sm" data-addin-dl-tpl="${esc(tpl.id)}" title="Download XLSX"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> XLSX</button>
             </div>
           </div>
         `;

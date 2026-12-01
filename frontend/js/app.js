@@ -13,7 +13,8 @@
     workbook: null,
     view: "welcome", // welcome | overview | sheet
     activeSheet: null,
-    activeTab: "data", // data | analytics | pivot | charts
+    activeTab: "data", // data | smart | analytics | pivot | charts
+    activeSmartTool: "lookup", // lookup | compare | rollup | append | filter | splitSheet | rules | transform | recipes
     sheetState: {}, // per-sheet { search, filters, sortBy, sortDir, page, pageSize, hiddenCols, selectedIds }
     lastQueryResult: null,
     lastPivotResult: null,
@@ -21,6 +22,51 @@
     graphStatus: null,
     graphPollTimer: null,
   };
+
+  // Unified crisp Lucide-style SVG icon set (replaces raw emojis everywhere)
+  const SVG_PATHS = {
+    link: '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
+    compare: '<path d="M16 3h5v5"/><path d="M8 21H3v-5"/><path d="M21 3l-7 7"/><path d="M3 21l7-7"/>',
+    sigma: '<path d="M18 7V4H6l6 8-6 8h12v-3"/>',
+    layers: '<polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/>',
+    filter: '<polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/>',
+    splitSheet: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
+    rules: '<path d="M6 3v12"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/>',
+    columns: '<rect x="3" y="3" width="18" height="18" rx="2"/><line x1="12" y1="3" x2="12" y2="21"/><path d="M8 9l-2 3 2 3"/><path d="M16 9l2 3-2 3"/>',
+    zap: '<polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>',
+    download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>',
+    plus: '<path d="M12 5v14M5 12h14"/>',
+    trash: '<polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/>',
+    bridge: '<path d="M7 16l-4-4 4-4"/><path d="M17 8l4 4-4 4"/><line x1="3" y1="12" x2="21" y2="12"/>',
+    eye: '<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>',
+    check: '<polyline points="20 6 9 17 4 12"/>',
+    spark: '<path d="M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2z"/>',
+    file: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="16" y2="17"/>',
+    wallet: '<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M16 12h4"/>',
+    trendingUp: '<polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/>',
+    box: '<path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/>',
+    users: '<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+    briefcase: '<rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/>',
+    heartPulse: '<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>',
+    building: '<path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/>',
+    graduationCap: '<path d="M22 10v6M2 10l10-5 10 5-10 5z"/><path d="M6 12v5c3 3 9 3 12 0v-5"/>',
+  };
+
+  const TEMPLATE_ICON_MAP = {
+    personal_budget: "wallet",
+    sales_crm: "trendingUp",
+    inventory_store: "box",
+    hr_payroll: "users",
+    projects_freelance: "briefcase",
+    clinic_bookings: "heartPulse",
+    real_estate_rentals: "building",
+    education_courses: "graduationCap",
+  };
+
+  function svgIcon(name, size = 16) {
+    const inner = SVG_PATHS[name] || SVG_PATHS.file;
+    return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${inner}</svg>`;
+  }
 
   const $ = (id) => document.getElementById(id);
 
@@ -139,9 +185,8 @@
     document.documentElement.dir = state.lang === "ar" ? "rtl" : "ltr";
     localStorage.setItem("ep_lang", state.lang);
     $("langToggleBtn").textContent = state.lang === "ar" ? "EN" : "ع";
-    if ($("guideBtnLabel")) $("guideBtnLabel").textContent = state.lang === "ar" ? "كيف أستخدمه؟" : "How to Use";
-    if ($("lookupShortcutLabel")) $("lookupShortcutLabel").textContent = state.lang === "ar" ? "ربط Lookup" : "Smart Lookup";
-    if ($("heroAddinLabel")) $("heroAddinLabel").textContent = state.lang === "ar" ? "تشغيل داخل برنامج Excel نفسه" : "Use Inside Microsoft Excel";
+    if ($("quickGuideBtn")) $("quickGuideBtn").title = state.lang === "ar" ? "كيف أستخدمه؟ — دليل سريع" : "How to Use — Quick Guide";
+    if ($("heroAddinLabel")) $("heroAddinLabel").textContent = state.lang === "ar" ? "تشغيل كإضافة داخل برنامج Excel نفسه" : "Use as Native Add-in Inside Microsoft Excel";
     if ($("dropzoneTitle")) $("dropzoneTitle").textContent = state.lang === "ar" ? "أفلت ملف الإكسل هنا لقراءة كل الشيتات فوراً!" : "Drop your Excel file here to read all sheets!";
     if ($("dropzoneSub")) $("dropzoneSub").textContent = state.lang === "ar" ? "يدعم .xlsx و .xlsm و .xls و .csv بدون أي إعدادات" : "Supports .xlsx, .xlsm, .xls, and .csv with zero setup";
 
@@ -306,9 +351,12 @@
       list.innerHTML = `<div class="sidebar-empty">${escapeHtml(t("noSheetsYet"))}</div>`;
       footer.classList.add("hidden");
       $("refreshWbBtn").classList.add("hidden");
+      if ($("navOverviewBtn")) $("navOverviewBtn").classList.add("hidden");
+      if ($("navHomeBtn")) $("navHomeBtn").classList.toggle("active", state.view === "welcome");
       return;
     }
 
+    if ($("navOverviewBtn")) $("navOverviewBtn").classList.remove("hidden");
     countEl.textContent = String(wb.sheet_count);
     footer.classList.remove("hidden");
     $("wbFilename").textContent = wb.filename || "workbook.xlsx";
@@ -343,6 +391,9 @@
     $("welcomeView").classList.toggle("hidden", viewName !== "welcome");
     $("overviewView").classList.toggle("hidden", viewName !== "overview");
     $("sheetView").classList.toggle("hidden", viewName !== "sheet");
+    // Avoid duplicating the URL input bar when on Welcome view
+    if ($("topUrlForm")) $("topUrlForm").classList.toggle("hidden", viewName === "welcome");
+    if ($("topbarWelcomeContext")) $("topbarWelcomeContext").classList.toggle("hidden", viewName !== "welcome");
     if (window.innerWidth <= 900) {
       $("sidebar").classList.add("collapsed");
     }
@@ -448,11 +499,12 @@
     const chips = tpl.sheets
       .map((s) => `<span class="template-sheet-chip">${escapeHtml(s.name)}</span>`)
       .join("");
+    const iconName = TEMPLATE_ICON_MAP[tpl.id] || "file";
     return `
       <div class="template-card">
         <div style="display:flex;flex-direction:column;gap:8px;">
           <div class="template-card-top">
-            <span class="template-icon-badge ${escapeHtml(tpl.color)}">${tpl.icon}</span>
+            <span class="template-icon-badge ${escapeHtml(tpl.color)}">${svgIcon(iconName, 20)}</span>
             <div class="template-badges">
               <span class="template-cat-pill">${escapeHtml(tpl.category)}</span>
               <span class="count-pill">${escapeHtml(t("templateSheetsBadge", { count: tpl.sheet_count }))}</span>
@@ -469,7 +521,7 @@
             ${escapeHtml(t("useTemplateBtn"))}
           </button>
           <button type="button" class="btn btn-secondary btn-sm" data-dl-template="${escapeHtml(tpl.id)}" title="${escapeHtml(t("downloadBlankXlsx"))}">
-            ⬇ XLSX
+            ${svgIcon("download", 14)} XLSX
           </button>
         </div>
       </div>
@@ -642,26 +694,26 @@
     return `
       <div class="recipes-banner-head">
         <div>
-          <h3>⚡ ${ar ? "جرّب العمليات المتقدمة بضغطة زر واحدة (بديل معادلات إكسل المعقدة!)" : "1-Click Smart Excel Workflows (Zero Formulas!)"}</h3>
+          <h3>${svgIcon("zap", 18)} ${ar ? "سيناريوهات جاهزة بضغطة زر واحدة (بديل معادلات إكسل المعقدة)" : "1-Click Smart Excel Workflows (Zero Formulas)"}</h3>
           <span class="muted-text">${ar ? "اضغط على أي سيناريو أدناه لتنفيذه فوراً وتوليد شيت النتائج أمامك:" : "Click any workflow card below to execute it live and inspect the generated sheet:"}</span>
         </div>
       </div>
       <div class="recipes-grid">
         <button type="button" class="recipe-card" data-recipe="lookup_orders_customers">
-          <span class="recipe-card-title">🔗 ${ar ? "ربط Lookup ذكي بشيت جديد" : "Smart XLOOKUP into New Sheet"}</span>
-          <span class="recipe-card-desc">${ar ? "يربط شيت «الطلبات» مع «العملاء» تلقائياً عبر رمز العميل ويجلب (اسم العميل + التصنيف + رقم الهاتف) في شيت مدمج جديد!" : "Joins 'الطلبات' with 'العملاء' by Customer ID and pulls Name, Tier & Phone into a new merged sheet!"}</span>
+          <span class="recipe-card-title">${svgIcon("link", 16)} ${ar ? "ربط Lookup ذكي بشيت جديد" : "Smart XLOOKUP into New Sheet"}</span>
+          <span class="recipe-card-desc">${ar ? "يربط شيت «الطلبات» مع «العملاء» تلقائياً عبر رمز العميل ويجلب (اسم العميل + التصنيف + رقم الهاتف) في شيت مدمج جديد." : "Joins 'الطلبات' with 'العملاء' by Customer ID and pulls Name, Tier & Phone into a new merged sheet."}</span>
         </button>
         <button type="button" class="recipe-card" data-recipe="reconcile_orders_bank">
-          <span class="recipe-card-title">⚖️ ${ar ? "مطابقة الفواتير مع كشف البنك" : "Bank Statement Reconciliation"}</span>
-          <span class="recipe-card-desc">${ar ? "يقارن «الطلبات» مع «كشف البنك للمطابقة» ويكشف تلقائياً الفواتير غير المحصلة وفروقات العمولات والمبالغ بشيت مستقل!" : "Compares Orders vs Bank Statement and flags missing invoices and exact amount discrepancies (Δ)!"}</span>
+          <span class="recipe-card-title">${svgIcon("compare", 16)} ${ar ? "مطابقة الفواتير مع كشف البنك" : "Bank Statement Reconciliation"}</span>
+          <span class="recipe-card-desc">${ar ? "يقارن «الطلبات» مع «كشف البنك للمطابقة» ويكشف تلقائياً الفواتير غير المحصلة وفروقات العمولات والمبالغ بشيت مستقل." : "Compares Orders vs Bank Statement and flags missing invoices and exact amount discrepancies (Δ)."}</span>
         </button>
         <button type="button" class="recipe-card" data-recipe="rollup_customer_sales">
-          <span class="recipe-card-title">∑ ${ar ? "ملخص SUMIFS تلقائي للعملاء" : "Auto SUMIFS Customer Rollup"}</span>
-          <span class="recipe-card-desc">${ar ? "يحسب إجمالي المبيعات المدفوعة لكل عميل من شيت «الطلبات» ويولّد شيت تقرير مبيعات العملاء بضغطة زر!" : "Calculates total paid revenue per customer from Orders into a new Customer Sales sheet!"}</span>
+          <span class="recipe-card-title">${svgIcon("sigma", 16)} ${ar ? "ملخص SUMIFS تلقائي للعملاء" : "Auto SUMIFS Customer Rollup"}</span>
+          <span class="recipe-card-desc">${ar ? "يحسب إجمالي المبيعات المدفوعة لكل عميل من شيت «الطلبات» ويولّد شيت تقرير مبيعات العملاء بضغطة زر." : "Calculates total paid revenue per customer from Orders into a new Customer Sales sheet."}</span>
         </button>
         <button type="button" class="recipe-card" data-recipe="filter_vip_overdue">
-          <span class="recipe-card-title">🎯 ${ar ? "استخراج شيت الفواتير المتأخرة" : "Extract Overdue Invoices Sheet"}</span>
-          <span class="recipe-card-desc">${ar ? "يستخرج كل الطلبات المتأخرة أو التي تتجاوز 3,000 مرتبة تنازلياً في شيت متابعة مستقل فوراً!" : "Extracts all overdue/high-value orders sorted descending into a dedicated follow-up sheet!"}</span>
+          <span class="recipe-card-title">${svgIcon("filter", 16)} ${ar ? "استخراج شيت الفواتير المتأخرة" : "Extract Overdue Invoices Sheet"}</span>
+          <span class="recipe-card-desc">${ar ? "يستخرج كل الطلبات المتأخرة مرتبة تنازلياً حسب المبلغ في شيت متابعة مستقل فوراً." : "Extracts all overdue orders sorted descending into a dedicated follow-up sheet."}</span>
         </button>
       </div>
     `;
@@ -764,7 +816,7 @@
       box.innerHTML = `
         <div class="recipes-banner-head" style="align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;">
           <div>
-            <h3>📋 ${ar ? "قالب فارغ جاهز للعمل — ابدأ بإدخال بياناتك أو حمّله كملف إكسل!" : "Ready Blank Template — Start Entering Data or Download .xlsx!"}</h3>
+            <h3>${svgIcon("file", 18)} ${ar ? "قالب فارغ جاهز للعمل — ابدأ بإدخال بياناتك أو حمّله كملف إكسل" : "Ready Blank Template — Start Entering Data or Download .xlsx"}</h3>
             <span class="muted-text">${ar ? "تم تجهيز جميع الشيتات والأعمدة تلقائياً بدون بيانات مسبقة. يمكنك الإضافة فوراً من أي شيت:" : "All sheets and columns are ready with zero pre-filled rows. Jump right into your first sheet:"}</span>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
@@ -1431,7 +1483,8 @@
         </div>
         <div class="form-group" id="fltValWrap">
           <label>${ar ? "القيمة" : "Value"}</label>
-          <input id="fltVal" class="input" placeholder="..." />
+          <input id="fltVal" class="input" placeholder="${ar ? "اكتب القيمة أو اختر من المقترحات أدناه" : "Enter value or pick below"}" />
+          <div id="fltSamples" class="sample-chips"></div>
         </div>
         <div class="form-group hidden" id="fltVal2Wrap">
           <label>${ar ? "القيمة الثانية (إلى)" : "Second Value (To)"}</label>
@@ -1446,14 +1499,35 @@
         </div>
       `,
       onMount: (body) => {
+        const colSel = body.querySelector("#fltCol");
         const opSel = body.querySelector("#fltOp");
+        const valInp = body.querySelector("#fltVal");
         const valWrap = body.querySelector("#fltValWrap");
         const val2Wrap = body.querySelector("#fltVal2Wrap");
+        const samplesEl = body.querySelector("#fltSamples");
+        const renderModalSamples = () => {
+          const vals = ((meta.sample_values || {})[colSel.value] || []).slice(0, 6);
+          if (!vals.length) {
+            samplesEl.innerHTML = "";
+            return;
+          }
+          samplesEl.innerHTML =
+            `<span class="field-hint">${ar ? "قيم مقترحة:" : "Quick pick:"}</span>` +
+            vals.map((v) => `<button type="button" class="sample-chip" data-v="${escapeHtml(v)}">${escapeHtml(v)}</button>`).join("");
+          samplesEl.querySelectorAll("[data-v]").forEach((ch) => {
+            ch.addEventListener("click", () => {
+              valInp.value = ch.dataset.v;
+              valInp.focus();
+            });
+          });
+        };
+        colSel.addEventListener("change", renderModalSamples);
         opSel.addEventListener("change", () => {
           const hideVal = opSel.value === "empty" || opSel.value === "not_empty";
           valWrap.classList.toggle("hidden", hideVal);
           val2Wrap.classList.toggle("hidden", opSel.value !== "between");
         });
+        renderModalSamples();
       },
       footerButtons: [
         {
@@ -1948,7 +2022,7 @@
     }
   }
 
-  // --- TAB 5: Smart Lookup, Filter-to-Sheet, Compare, Rollup & Column Split/Combine ---
+  // --- TAB 5: Focused Smart Tools Studio (Tool Rail + Single Active Tool Workspace) ---
 
   function renderSmartToolsTab() {
     const panel = $("tabSmart");
@@ -1958,511 +2032,1615 @@
     const allSheets = state.workbook.sheets || [];
     const otherSheets = allSheets.filter((s) => s.name !== meta.name);
     const fallbackTarget = otherSheets[0] || meta;
+    const recipesHtml = buildDemoRecipesHtml(ar);
+
+    const toolGroups = [
+      {
+        title: ar ? "الربط والمقارنة بين الشيتات" : "Cross-Sheet Operations",
+        items: [
+          {
+            id: "lookup",
+            icon: "link",
+            color: "emerald",
+            title: ar ? "الربط الذكي" : "Smart Lookup",
+            sub: ar ? "جلب أعمدة من شيت آخر" : "Pull columns via key",
+            equiv: "XLOOKUP / VLOOKUP",
+          },
+          {
+            id: "compare",
+            icon: "compare",
+            color: "purple",
+            title: ar ? "مقارنة ومطابقة شيتين" : "Compare & Reconcile",
+            sub: ar ? "كشف النواقص والفروقات Δ" : "Spot missing rows & Δ",
+            equiv: "Reconciliation",
+          },
+          {
+            id: "rollup",
+            icon: "sigma",
+            color: "cyan",
+            title: ar ? "الملخص الشرطي" : "Conditional Rollup",
+            sub: ar ? "جمع أو عدّ بشرط من شيت آخر" : "Aggregate matching rows",
+            equiv: "SUMIFS / COUNTIFS",
+          },
+          {
+            id: "append",
+            icon: "layers",
+            color: "amber",
+            title: ar ? "دمج عدة شيتات" : "Append / Stack Sheets",
+            sub: ar ? "تكديس شيتات في شيت موحد" : "Stack multiple sheets",
+            equiv: "Power Query Append",
+            isNew: true,
+          },
+        ],
+      },
+      {
+        title: ar ? "الاستخراج والتصنيف والتنظيم" : "Extract, Tag & Transform",
+        items: [
+          {
+            id: "filter",
+            icon: "filter",
+            color: "blue",
+            title: ar ? "استخراج شيت مفلتر" : "Extract Filtered Sheet",
+            sub: ar ? "شروط متعددة واختيار أعمدة" : "Multi-rule extract",
+            equiv: "FILTER + SORT",
+          },
+          {
+            id: "splitSheet",
+            icon: "splitSheet",
+            color: "emerald",
+            title: ar ? "توزيع الشيت لعدة شيتات" : "Split Sheet by Category",
+            sub: ar ? "شيت مستقل لكل فئة أو فرع" : "One sheet per value",
+            equiv: "Auto Split Macro",
+            isNew: true,
+          },
+          {
+            id: "rules",
+            icon: "rules",
+            color: "rose",
+            title: ar ? "التصنيف الشرطي الذكي" : "Conditional Rules",
+            sub: ar ? "تسميات تلقائية بدون معادلات" : "Visual IF / IFS builder",
+            equiv: "Nested IF / IFS",
+            isNew: true,
+          },
+          {
+            id: "transform",
+            icon: "columns",
+            color: "purple",
+            title: ar ? "تقسيم ودمج الأعمدة" : "Split & Combine Columns",
+            sub: ar ? "تفكيك نص أو دمج أعمدة" : "Text-to-Columns / CONCAT",
+            equiv: "TEXTSPLIT / CONCAT",
+          },
+        ],
+      },
+    ];
+
+    if (recipesHtml) {
+      toolGroups.push({
+        title: ar ? "اختصارات سريعة" : "Quick Scenarios",
+        items: [
+          {
+            id: "recipes",
+            icon: "zap",
+            color: "amber",
+            title: ar ? "سيناريوهات بضغطة زر" : "1-Click Workflows",
+            sub: ar ? "تجربة جاهزة لملف الأعمال" : "Demo enterprise recipes",
+            equiv: "1-Click",
+          },
+        ],
+      });
+    }
+
+    const validIds = toolGroups.flatMap((g) => g.items.map((it) => it.id));
+    if (!validIds.includes(state.activeSmartTool)) {
+      state.activeSmartTool = "lookup";
+    }
+
+    const railHtml = toolGroups
+      .map(
+        (grp) => `
+        <div class="smart-rail-group">
+          <div class="smart-rail-group-title">${escapeHtml(grp.title)}</div>
+          ${grp.items
+            .map(
+              (item) => `
+              <button type="button" class="smart-rail-btn ${state.activeSmartTool === item.id ? "active" : ""}" data-smart-tool="${item.id}">
+                <span class="smart-rail-icon ${item.color}">${svgIcon(item.icon, 17)}</span>
+                <span class="smart-rail-text">
+                  <span class="smart-rail-title-row">
+                    <span class="smart-rail-title">${escapeHtml(item.title)}</span>
+                    ${item.isNew ? `<span class="new-badge">${ar ? "جديد" : "NEW"}</span>` : ""}
+                  </span>
+                  <span class="smart-rail-sub">${escapeHtml(item.sub)}</span>
+                </span>
+              </button>
+            `
+            )
+            .join("")}
+        </div>
+      `
+      )
+      .join("");
+
+    panel.innerHTML = `
+      <div class="smart-studio">
+        <aside class="smart-rail" role="tablist" aria-label="${ar ? "أدوات الربط الذكية" : "Smart Tools"}">
+          ${railHtml}
+        </aside>
+        <div id="smartToolWorkspace" class="smart-workspace"></div>
+      </div>
+    `;
+
+    panel.querySelectorAll("[data-smart-tool]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.activeSmartTool = btn.dataset.smartTool;
+        panel.querySelectorAll("[data-smart-tool]").forEach((b) => b.classList.toggle("active", b === btn));
+        mountActiveSmartTool();
+      });
+    });
 
     const srcColsOpts = meta.columns.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("");
     const targetSheetOpts = (otherSheets.length ? otherSheets : allSheets)
       .map((s) => `<option value="${escapeHtml(s.name)}">${escapeHtml(s.name)} (${s.row_count})</option>`)
       .join("");
 
-    const recipesHtml = buildDemoRecipesHtml(ar);
+    function sampleChipsHtml(sheetMeta, colName, clickable = false) {
+      const samples = ((sheetMeta && sheetMeta.sample_values) || {})[colName] || [];
+      if (!samples.length) return `<span class="field-hint">${ar ? "لا توجد قيم عينة" : "No sample values"}</span>`;
+      const shown = samples.slice(0, clickable ? 6 : 4);
+      const labelPrefix = clickable
+        ? `<span class="field-hint">${ar ? "قيم مقترحة:" : "Quick pick:"}</span>`
+        : `<span class="field-hint">${ar ? "أمثلة:" : "Samples:"}</span>`;
+      return (
+        labelPrefix +
+        shown
+          .map((v) =>
+            clickable
+              ? `<button type="button" class="sample-chip" data-pick-val="${escapeHtml(v)}">${escapeHtml(v)}</button>`
+              : `<span class="sample-chip static">${escapeHtml(v)}</span>`
+          )
+          .join("")
+      );
+    }
 
-    panel.innerHTML = `
-      ${recipesHtml ? `<div id="smartTabRecipes" class="recipes-banner">${recipesHtml}</div>` : ""}
+    function filterOpOptionsHtml() {
+      return `
+        <option value="equals">${ar ? "يساوي (=)" : "Equals (=)"}</option>
+        <option value="not_equals">${ar ? "لا يساوي (≠)" : "Not equals (≠)"}</option>
+        <option value="contains">${ar ? "يحتوي على" : "Contains"}</option>
+        <option value="not_contains">${ar ? "لا يحتوي على" : "Does not contain"}</option>
+        <option value="in_list">${ar ? "ضمن قائمة (A, B)" : "In list (A, B)"}</option>
+        <option value="gte">${ar ? "أكبر أو يساوي (≥)" : "Greater or equal (≥)"}</option>
+        <option value="gt">${ar ? "أكبر من (>)" : "Greater than (>)"}</option>
+        <option value="lte">${ar ? "أصغر أو يساوي (≤)" : "Less or equal (≤)"}</option>
+        <option value="lt">${ar ? "أصغر من (<)" : "Less than (<)"}</option>
+        <option value="between">${ar ? "بين قيمتين" : "Between"}</option>
+        <option value="not_empty">${ar ? "غير فارغ" : "Not empty"}</option>
+        <option value="empty">${ar ? "فارغ" : "Is empty"}</option>
+      `;
+    }
 
-      <div class="smart-grid">
-        <!-- 1) Visual VLOOKUP / XLOOKUP -->
-        <div class="smart-card">
-          <div class="smart-card-head">
-            <div class="feature-icon emerald" style="margin:0;flex-shrink:0;">🔗</div>
-            <div>
-              <h3>${ar ? "الربط الذكي بين الشيتات (بديل VLOOKUP / XLOOKUP)" : "Smart Cross-Sheet Lookup (Visual XLOOKUP)"}</h3>
-              <p>${ar ? "اجلب أي عدد من الأعمدة من شيت آخر إلى هذا الشيت أو أنشئ شيتاً مدمجاً جديداً بدون معادلات أو أخطاء #N/A!" : "Pull multiple columns from another sheet into a brand-new merged sheet or in-place — zero formulas or #N/A errors!"}</p>
+    function wireSegmented(container, selector, onChange) {
+      const wrap = container.querySelector(selector);
+      if (!wrap) return;
+      wrap.querySelectorAll(".segmented-btn").forEach((b) => {
+        b.addEventListener("click", () => {
+          wrap.querySelectorAll(".segmented-btn").forEach((x) => x.classList.toggle("active", x === b));
+          if (onChange) onChange(b.dataset.val);
+        });
+      });
+    }
+
+    function getSegmentedVal(container, selector, fallback = "") {
+      const active = container.querySelector(`${selector} .segmented-btn.active`);
+      return active ? active.dataset.val : fallback;
+    }
+
+    function mountActiveSmartTool() {
+      const ws = $("smartToolWorkspace");
+      if (!ws) return;
+      const toolId = state.activeSmartTool;
+
+      // =====================================================
+      // 1) SMART LOOKUP (Visual XLOOKUP / VLOOKUP)
+      // =====================================================
+      if (toolId === "lookup") {
+        ws.innerHTML = `
+          <div class="smart-ws-header">
+            <div class="smart-ws-title-group">
+              <div class="feature-icon emerald" style="margin:0;flex-shrink:0;">${svgIcon("link", 20)}</div>
+              <div>
+                <h3>${ar ? "الربط الذكي بين الشيتات" : "Smart Cross-Sheet Lookup"}</h3>
+                <p>${ar ? "اربط هذا الشيت بشيت مرجعي آخر واجلب أي عدد من الأعمدة فوراً بدون معادلات أو أخطاء #N/A." : "Match this sheet with another sheet by key and pull multiple columns instantly with zero formulas."}</p>
+              </div>
+            </div>
+            <span class="excel-equiv-pill">XLOOKUP / VLOOKUP</span>
+          </div>
+
+          <div class="smart-ws-body">
+            <div class="smart-step">
+              <div class="smart-step-head">
+                <span class="smart-step-label"><span class="step-num">1</span>${ar ? "اختر الشيت المرجعي ومفاتيح المطابقة" : "Choose Reference Sheet & Match Keys"}</span>
+              </div>
+              <div class="form-group">
+                <label>${ar ? "الشيت المرجعي للبحث فيه" : "Lookup Target Sheet"}</label>
+                <select id="slTargetSheet" class="input">${targetSheetOpts}</select>
+              </div>
+              <div class="key-bridge-grid">
+                <div class="form-group">
+                  <label>${ar ? `عمود المفتاح هنا (${meta.name})` : `Source Key (${meta.name})`}</label>
+                  <select id="slSourceKey" class="input">${srcColsOpts}</select>
+                  <div id="slSourceSamples" class="sample-chips"></div>
+                </div>
+                <div class="key-bridge-arrow" aria-hidden="true">${svgIcon("bridge", 16)}</div>
+                <div class="form-group">
+                  <label>${ar ? "عمود المفتاح المطابق في المرجع" : "Target Match Key"}</label>
+                  <select id="slTargetKey" class="input"></select>
+                  <div id="slTargetSamples" class="sample-chips"></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="smart-step">
+              <div class="smart-step-head">
+                <span class="smart-step-label"><span class="step-num">2</span>${ar ? "حدد الأعمدة المراد جلبها وخيارات التطابق" : "Select Columns to Pull & Match Options"}</span>
+              </div>
+              <div class="check-pills-wrap">
+                <div class="check-pills-bar">
+                  <span class="muted-text">${ar ? "الأعمدة المتاحة في الشيت المرجعي" : "Available columns"} <span id="slPickedCount" class="count-pill">0</span></span>
+                  <div class="check-pills-actions">
+                    <button type="button" id="slSelectAllCols" class="mini-link-btn">${ar ? "تحديد الكل" : "Select All"}</button>
+                    <button type="button" id="slClearAllCols" class="mini-link-btn">${ar ? "مسح" : "Clear"}</button>
+                  </div>
+                </div>
+                <div id="slPullColsBox" class="check-pills-grid"></div>
+              </div>
+
+              <div class="form-grid-2">
+                <div class="form-group">
+                  <label>${ar ? "عند عدم وجود تطابق اكتب:" : "If Not Found (Fallback):"}</label>
+                  <input id="slFallback" class="input" value="${ar ? "غير موجود" : "Not Found"}" />
+                </div>
+                <div class="form-group">
+                  <label>${ar ? "عند تكرار المفتاح في المرجع" : "Duplicate Key Strategy"}</label>
+                  <div id="slStrategySeg" class="segmented-control">
+                    <button type="button" class="segmented-btn active" data-val="first">${ar ? "أول مطابقة" : "First Match"}</button>
+                    <button type="button" class="segmented-btn" data-val="last">${ar ? "آخر مطابقة" : "Last Match"}</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="smart-step">
+              <div class="smart-step-head">
+                <span class="smart-step-label"><span class="step-num">3</span>${ar ? "مكان حفظ النتيجة" : "Output Destination"}</span>
+              </div>
+              <div class="form-grid-2">
+                <div class="form-group">
+                  <label>${ar ? "طريقة الإخراج" : "Output Mode"}</label>
+                  <div id="slModeSeg" class="segmented-control">
+                    <button type="button" class="segmented-btn active" data-val="new_sheet">${ar ? "شيت جديد مدمج" : "New Merged Sheet"}</button>
+                    <button type="button" class="segmented-btn" data-val="in_place">${ar ? "إضافة هنا" : "Add In-Place"}</button>
+                  </div>
+                </div>
+                <div class="form-group" id="slNewNameWrap">
+                  <label>${ar ? "اسم الشيت الجديد" : "New Sheet Name"}</label>
+                  <input id="slNewName" class="input" />
+                </div>
+              </div>
             </div>
           </div>
 
-          <div class="form-grid-2">
-            <div class="form-group">
-              <label>${ar ? `عمود المطابقة في (${meta.name})` : `Match Key in (${meta.name})`}</label>
-              <select id="slSourceKey" class="input">${srcColsOpts}</select>
+          <div class="smart-ws-footer">
+            <span class="smart-ws-footer-note">${svgIcon("check", 15)} ${ar ? "يدعم التراجع Undo أو إنشاء شيت مستقل دون المساس بالأصل" : "Safe non-destructive output or undoable in-place update"}</span>
+            <button type="button" id="runSmartLookupBtn" class="btn btn-primary">
+              ${svgIcon("link", 16)}
+              <span>${ar ? "تنفيذ الربط الذكي الآن" : "Run Smart Lookup"}</span>
+            </button>
+          </div>
+        `;
+
+        wireSegmented(ws, "#slStrategySeg");
+        wireSegmented(ws, "#slModeSeg", (val) => {
+          ws.querySelector("#slNewNameWrap").classList.toggle("hidden", val !== "new_sheet");
+        });
+
+        function updateLookupPickedCount() {
+          const cnt = ws.querySelectorAll(".sl-pull-chk:checked").length;
+          ws.querySelector("#slPickedCount").textContent = String(cnt);
+        }
+
+        function renderPullPills(tgtMeta, chosenKey) {
+          ws.querySelector("#slPullColsBox").innerHTML =
+            tgtMeta.columns
+              .filter((c) => c !== chosenKey)
+              .map(
+                (c, idx) => `
+                <label class="check-pill">
+                  <input type="checkbox" class="sl-pull-chk" value="${escapeHtml(c)}" ${idx < 3 ? "checked" : ""} />
+                  <span>${escapeHtml(c)}</span>
+                </label>`
+              )
+              .join("") || `<span class="muted-text">—</span>`;
+          ws.querySelectorAll(".sl-pull-chk").forEach((el) => el.addEventListener("change", updateLookupPickedCount));
+          updateLookupPickedCount();
+        }
+
+        function syncLookupCols(autoDetectShared = true) {
+          const tgtMeta = getSheetMeta(ws.querySelector("#slTargetSheet").value) || fallbackTarget;
+          const srcKeyEl = ws.querySelector("#slSourceKey");
+          const tgtKeyEl = ws.querySelector("#slTargetKey");
+          tgtKeyEl.innerHTML = tgtMeta.columns.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("");
+          if (tgtMeta.columns.includes(srcKeyEl.value)) {
+            tgtKeyEl.value = srcKeyEl.value;
+          } else if (autoDetectShared) {
+            const shared = tgtMeta.columns.find((c) => meta.columns.includes(c));
+            if (shared) {
+              srcKeyEl.value = shared;
+              tgtKeyEl.value = shared;
+            }
+          }
+          ws.querySelector("#slSourceSamples").innerHTML = sampleChipsHtml(meta, srcKeyEl.value, false);
+          ws.querySelector("#slTargetSamples").innerHTML = sampleChipsHtml(tgtMeta, tgtKeyEl.value, false);
+          renderPullPills(tgtMeta, tgtKeyEl.value);
+          ws.querySelector("#slNewName").value = `${meta.name} + ${tgtMeta.name}`.slice(0, 28);
+        }
+
+        ws.querySelector("#slTargetSheet").addEventListener("change", () => syncLookupCols(true));
+        ws.querySelector("#slSourceKey").addEventListener("change", () => syncLookupCols(false));
+        ws.querySelector("#slTargetKey").addEventListener("change", () => {
+          const tgtMeta = getSheetMeta(ws.querySelector("#slTargetSheet").value) || fallbackTarget;
+          ws.querySelector("#slTargetSamples").innerHTML = sampleChipsHtml(tgtMeta, ws.querySelector("#slTargetKey").value, false);
+          renderPullPills(tgtMeta, ws.querySelector("#slTargetKey").value);
+        });
+        ws.querySelector("#slSelectAllCols").addEventListener("click", () => {
+          ws.querySelectorAll(".sl-pull-chk").forEach((c) => (c.checked = true));
+          updateLookupPickedCount();
+        });
+        ws.querySelector("#slClearAllCols").addEventListener("click", () => {
+          ws.querySelectorAll(".sl-pull-chk").forEach((c) => (c.checked = false));
+          updateLookupPickedCount();
+        });
+        syncLookupCols(true);
+
+        ws.querySelector("#runSmartLookupBtn").addEventListener("click", async () => {
+          const pull_columns = Array.from(ws.querySelectorAll(".sl-pull-chk:checked")).map((el) => el.value);
+          if (!pull_columns.length) {
+            return showToast(ar ? "اختر عموداً واحداً على الأقل لجلبه" : "Select at least one column to pull", "warn");
+          }
+          try {
+            const res = await api(`/api/sheet/${encodeURIComponent(meta.name)}/smart/lookup`, {
+              method: "POST",
+              body: {
+                source_key: ws.querySelector("#slSourceKey").value,
+                target_sheet: ws.querySelector("#slTargetSheet").value,
+                target_key: ws.querySelector("#slTargetKey").value,
+                pull_columns,
+                not_found_value: ws.querySelector("#slFallback").value,
+                mode: getSegmentedVal(ws, "#slModeSeg", "new_sheet"),
+                new_sheet_name: ws.querySelector("#slNewName").value.trim() || null,
+                match_strategy: getSegmentedVal(ws, "#slStrategySeg", "first"),
+              },
+            });
+            state.workbook = res.workbook;
+            showToast(
+              ar
+                ? `تمت مطابقة ${res.matched_rows} من أصل ${res.total_rows} سجل بنجاح!`
+                : `Matched ${res.matched_rows} of ${res.total_rows} rows!`
+            );
+            openSheetPage(res.target_sheet_name, "data");
+          } catch (err) {
+            showToast(err.message, "error");
+          }
+        });
+        return;
+      }
+
+      // =====================================================
+      // 2) COMPARE & RECONCILE TWO SHEETS
+      // =====================================================
+      if (toolId === "compare") {
+        ws.innerHTML = `
+          <div class="smart-ws-header">
+            <div class="smart-ws-title-group">
+              <div class="feature-icon purple" style="margin:0;flex-shrink:0;">${svgIcon("compare", 20)}</div>
+              <div>
+                <h3>${ar ? "مقارنة شيتين وكشف الفروقات (مطابقة الحسابات)" : "Compare Two Sheets & Find Discrepancies"}</h3>
+                <p>${ar ? "قارن هذا الشيت مع أي شيت آخر لكشف السجلات المفقودة واختلافات المبالغ (Δ) تلقائياً في تقرير مطابقة جاهز." : "Reconcile this sheet against another to spot missing records and exact numeric differences (Δ)."}</p>
+              </div>
             </div>
-            <div class="form-group">
-              <label>${ar ? "الشيت المرجعي للبحث فيه" : "Lookup Target Sheet"}</label>
-              <select id="slTargetSheet" class="input">${targetSheetOpts}</select>
-            </div>
+            <span class="excel-equiv-pill">Reconcile / Diff</span>
           </div>
 
-          <div class="form-grid-2">
-            <div class="form-group">
-              <label>${ar ? "عمود المطابقة في الشيت المرجعي" : "Target Match Key"}</label>
-              <select id="slTargetKey" class="input"></select>
+          <div class="smart-ws-body">
+            <div class="smart-step">
+              <div class="smart-step-head">
+                <span class="smart-step-label"><span class="step-num">1</span>${ar ? `الطرف الأول (${meta.name})` : `First Sheet (${meta.name})`}</span>
+              </div>
+              <div class="form-grid-2">
+                <div class="form-group">
+                  <label>${ar ? "عمود المفتاح (رقم الفاتورة / الرمز)" : "Key Column"}</label>
+                  <select id="scKeyA" class="input">${srcColsOpts}</select>
+                  <div id="scKeyASamples" class="sample-chips"></div>
+                </div>
+                <div class="form-group">
+                  <label>${ar ? "عمود القيمة للمقارنة (اختياري)" : "Value Column (optional)"}</label>
+                  <select id="scValA" class="input">
+                    <option value="">${ar ? "مقارنة وجود المفتاح فقط" : "Key presence only"}</option>
+                    ${srcColsOpts}
+                  </select>
+                </div>
+              </div>
             </div>
-            <div class="form-group">
-              <label>${ar ? "عند عدم وجود تطابق اكتب:" : "If Not Found (Fallback):"}</label>
-              <input id="slFallback" class="input" value="${ar ? "غير موجود" : "Not Found"}" />
-            </div>
-          </div>
 
-          <div class="form-group">
-            <label>${ar ? "اختر الأعمدة المراد جلبها (يمكنك اختيار أكثر من عمود!):" : "Columns to Pull (multi-select):"}</label>
-            <div id="slPullColsBox" class="check-pills-grid"></div>
-          </div>
+            <div class="smart-step">
+              <div class="smart-step-head">
+                <span class="smart-step-label"><span class="step-num">2</span>${ar ? "الطرف الثاني للمقارنة معه" : "Second Sheet (Sheet B)"}</span>
+              </div>
+              <div class="form-grid-3">
+                <div class="form-group">
+                  <label>${ar ? "اختر الشيت الثاني" : "Second Sheet"}</label>
+                  <select id="scSheetB" class="input">${targetSheetOpts}</select>
+                </div>
+                <div class="form-group">
+                  <label>${ar ? "عمود المفتاح في الشيت الثاني" : "Key in Sheet B"}</label>
+                  <select id="scKeyB" class="input"></select>
+                  <div id="scKeyBSamples" class="sample-chips"></div>
+                </div>
+                <div class="form-group">
+                  <label>${ar ? "عمود القيمة في الشيت الثاني" : "Value in Sheet B"}</label>
+                  <select id="scValB" class="input"></select>
+                </div>
+              </div>
+            </div>
 
-          <div class="form-grid-2">
-            <div class="form-group">
-              <label>${ar ? "مكان وضع النتيجة" : "Output Destination"}</label>
-              <select id="slMode" class="input">
-                <option value="new_sheet">${ar ? "إنشاء شيت جديد مدمج (موصى به)" : "Create New Merged Sheet (Recommended)"}</option>
-                <option value="in_place">${ar ? "إضافة كأعمدة في الشيت الحالي" : "Add Columns to Current Sheet"}</option>
-              </select>
-            </div>
-            <div class="form-group" id="slNewNameWrap">
-              <label>${ar ? "اسم الشيت الجديد" : "New Sheet Name"}</label>
-              <input id="slNewName" class="input" />
-            </div>
-          </div>
-
-          <button type="button" id="runSmartLookupBtn" class="btn btn-primary full-width">
-            ⚡ ${ar ? "تنفيذ الربط الذكي وتوليد النتيجة" : "Run Smart Lookup Now"}
-          </button>
-        </div>
-
-        <!-- 2) Smart Filter & Extract to New Sheet -->
-        <div class="smart-card">
-          <div class="smart-card-head">
-            <div class="feature-icon blue" style="margin:0;flex-shrink:0;">🎯</div>
-            <div>
-              <h3>${ar ? "استخراج شيت مفلتر ذكي (بديل معادلة FILTER)" : "Extract Filtered Sheet (Visual FILTER)"}</h3>
-              <p>${ar ? "استخرج السجلات التي تحقق شرطك مع اختيار الأعمدة والترتيب التلقائي في شيت مستقل جاهز للتصدير." : "Extract matching rows with custom columns and sorting straight into a clean standalone sheet."}</p>
-            </div>
-          </div>
-
-          <div class="form-grid-2">
-            <div class="form-group">
-              <label>${ar ? "تصفية حسب العمود" : "Filter Column"}</label>
-              <select id="sfCol" class="input">${srcColsOpts}</select>
-            </div>
-            <div class="form-group">
-              <label>${ar ? "الشرط" : "Condition"}</label>
-              <select id="sfOp" class="input">
-                <option value="equals">${ar ? "يساوي (=)" : "Equals (=)"}</option>
-                <option value="contains">${ar ? "يحتوي على" : "Contains"}</option>
-                <option value="in_list">${ar ? "ضمن قائمة (بغداد, أربيل)" : "In list (A, B)"}</option>
-                <option value="gte">${ar ? "أكبر أو يساوي (≥)" : "Greater or equal (≥)"}</option>
-                <option value="lte">${ar ? "أصغر أو يساوي (≤)" : "Less or equal (≤)"}</option>
-                <option value="not_empty">${ar ? "غير فارغ" : "Is not empty"}</option>
-              </select>
-            </div>
-          </div>
-
-          <div class="form-grid-2">
-            <div class="form-group">
-              <label>${ar ? "القيمة المطلوبة" : "Filter Value"}</label>
-              <input id="sfVal" class="input" placeholder="${ar ? "مثال: مدفوعة أو بغداد, أربيل" : "e.g. Paid or VIP"}" />
-            </div>
-            <div class="form-group">
-              <label>${ar ? "ترتيب النتيجة حسب" : "Sort Extracted Sheet By"}</label>
-              <select id="sfSortCol" class="input">
-                <option value="">${ar ? "بدون ترتيب إضافي" : "Keep original order"}</option>
-                ${srcColsOpts}
-              </select>
-            </div>
-          </div>
-
-          <div class="form-group">
-            <label>${ar ? "اسم الشيت المستخرج الجديد" : "New Extracted Sheet Name"}</label>
-            <input id="sfNewName" class="input" value="${ar ? `مستخرج_${meta.name}` : `Extracted_${meta.name}`}" />
-          </div>
-
-          <button type="button" id="runSmartFilterSheetBtn" class="btn btn-primary full-width">
-            🎯 ${ar ? "توليد الشيت المفلتر الآن" : "Create Filtered Sheet Now"}
-          </button>
-        </div>
-
-        <!-- 3) Cross-Sheet Reconciliation / Diff -->
-        <div class="smart-card">
-          <div class="smart-card-head">
-            <div class="feature-icon purple" style="margin:0;flex-shrink:0;">⚖️</div>
-            <div>
-              <h3>${ar ? "مقارنة شيتين وكشف الفروقات (مطابقة الحسابات)" : "Compare Two Sheets & Find Discrepancies"}</h3>
-              <p>${ar ? "قارن هذا الشيت مع أي شيت آخر لكشف السجلات المفقودة واختلافات المبالغ (Δ) تلقائياً في شيت مطابقة ملون." : "Reconcile this sheet against another sheet to spot missing records and exact value differences (Δ)."}</p>
-            </div>
-          </div>
-
-          <div class="form-grid-2">
-            <div class="form-group">
-              <label>${ar ? `عمود المفتاح في (${meta.name})` : `Key in (${meta.name})`}</label>
-              <select id="scKeyA" class="input">${srcColsOpts}</select>
-            </div>
-            <div class="form-group">
-              <label>${ar ? "عمود القيمة للمقارنة (اختياري)" : "Value Column in Sheet A (optional)"}</label>
-              <select id="scValA" class="input">
-                <option value="">${ar ? "مقارنة وجود المفتاح فقط" : "Key presence only"}</option>
-                ${srcColsOpts}
-              </select>
-            </div>
-          </div>
-
-          <div class="form-grid-2">
-            <div class="form-group">
-              <label>${ar ? "الشيت الثاني للمقارنة معه" : "Second Sheet (Sheet B)"}</label>
-              <select id="scSheetB" class="input">${targetSheetOpts}</select>
-            </div>
-            <div class="form-group">
-              <label>${ar ? "عمود المفتاح في الشيت الثاني" : "Key in Sheet B"}</label>
-              <select id="scKeyB" class="input"></select>
-            </div>
-          </div>
-
-          <div class="form-grid-2">
-            <div class="form-group">
-              <label>${ar ? "عمود القيمة في الشيت الثاني" : "Value Column in Sheet B"}</label>
-              <select id="scValB" class="input"></select>
-            </div>
-            <div class="form-group" style="justify-content:center;">
-              <label class="check-pill" style="margin-top:18px;">
-                <input type="checkbox" id="scOnlyDiff" checked />
-                <span>${ar ? "إظهار الفروقات والنواقص فقط" : "Show differences & missing only"}</span>
+            <div class="smart-step">
+              <div class="smart-step-head">
+                <span class="smart-step-label"><span class="step-num">3</span>${ar ? "خيارات المطابقة والتقرير" : "Reconciliation Options"}</span>
+              </div>
+              <div class="form-grid-2">
+                <div class="form-group">
+                  <label>${ar ? "هامش السماح للفرق الرقمي (Tolerance)" : "Numeric Tolerance (ignore rounding ≤)"}</label>
+                  <input id="scTolerance" type="number" step="any" min="0" class="input" value="0" placeholder="0" />
+                  <span class="field-hint">${ar ? "مثال: اكتب 0.5 لتجاهل فروقات التقريب البسيطة" : "e.g. 0.5 to ignore minor rounding differences"}</span>
+                </div>
+                <div class="form-group">
+                  <label>${ar ? "اسم شيت التقرير الجديد" : "Output Report Sheet Name"}</label>
+                  <input id="scOutName" class="input" />
+                </div>
+              </div>
+              <label class="toggle-row">
+                <span class="toggle-row-text">
+                  <span class="toggle-row-title">${ar ? "إظهار الفروقات والنواقص فقط" : "Show differences & missing records only"}</span>
+                  <span class="toggle-row-sub">${ar ? "يخفي السجلات المتطابقة 100% لتركيز التدقيق على الأخطاء" : "Hides exact matches so you focus only on discrepancies"}</span>
+                </span>
+                <span class="toggle-switch">
+                  <input type="checkbox" id="scOnlyDiff" checked />
+                  <span class="toggle-slider"></span>
+                </span>
               </label>
             </div>
           </div>
 
-          <button type="button" id="runCompareSheetsBtn" class="btn btn-secondary full-width">
-            ⚖️ ${ar ? "فحص وتوليد شيت المطابقة والفروقات" : "Generate Reconciliation Sheet"}
-          </button>
-        </div>
-
-        <!-- 4) Conditional Rollup (SUMIFS / COUNTIFS) & Split/Combine -->
-        <div class="smart-card">
-          <div class="smart-card-head">
-            <div class="feature-icon emerald" style="margin:0;flex-shrink:0;">∑</div>
-            <div>
-              <h3>${ar ? "الملخص الشرطي عبر الشيتات (بديل SUMIFS / COUNTIFS)" : "Cross-Sheet Rollup (Visual SUMIFS / COUNTIFS)"}</h3>
-              <p>${ar ? "احسب مجموع أو عدد سجلات مرتبطة من شيت آخر (مثلاً مجموع طلبات كل عميل) وأضفها تلقائياً!" : "Aggregate Sum, Count, or Average of matching rows from another sheet without writing SUMIFS!"}</p>
-            </div>
+          <div class="smart-ws-footer">
+            <span class="smart-ws-footer-note">${svgIcon("check", 15)} ${ar ? "يولّد شيت مطابقة مستقل مع عمود حالة ملون وعمود الفرق (Δ)" : "Generates a dedicated reconciliation sheet with status & delta (Δ)"}</span>
+            <button type="button" id="runCompareSheetsBtn" class="btn btn-primary">
+              ${svgIcon("compare", 16)}
+              <span>${ar ? "توليد شيت المطابقة والفروقات" : "Generate Reconciliation Sheet"}</span>
+            </button>
           </div>
+        `;
 
-          <div class="form-grid-2">
-            <div class="form-group">
-              <label>${ar ? `المفتاح هنا (${meta.name})` : `Key in (${meta.name})`}</label>
-              <select id="srSourceKey" class="input">${srcColsOpts}</select>
-            </div>
-            <div class="form-group">
-              <label>${ar ? "شيت التفاصيل للجمع منه" : "Detail Sheet to Aggregate"}</label>
-              <select id="srDetailSheet" class="input">${targetSheetOpts}</select>
-            </div>
-          </div>
+        if (meta.recommended_value_col) ws.querySelector("#scValA").value = meta.recommended_value_col;
+        const bankSheet = otherSheets.find((s) => s.name.includes("البنك") || s.name.toLowerCase().includes("bank"));
+        if (bankSheet) ws.querySelector("#scSheetB").value = bankSheet.name;
 
-          <div class="form-grid-2">
-            <div class="form-group">
-              <label>${ar ? "المفتاح المطابق في شيت التفاصيل" : "Matching Key in Detail Sheet"}</label>
-              <select id="srDetailKey" class="input"></select>
-            </div>
-            <div class="form-group">
-              <label>${ar ? "العملية الحسابية" : "Operation"}</label>
-              <select id="srAgg" class="input">
-                <option value="sum">${ar ? "المجموع (SUMIFS)" : "Sum (SUMIFS)"}</option>
-                <option value="count">${ar ? "العدد (COUNTIFS)" : "Count (COUNTIFS)"}</option>
-                <option value="avg">${ar ? "المتوسط (AVERAGEIFS)" : "Average (AVERAGEIFS)"}</option>
-                <option value="max">${ar ? "الأعلى (MAXIFS)" : "Max (MAXIFS)"}</option>
-              </select>
-            </div>
-          </div>
-
-          <div class="form-grid-2">
-            <div class="form-group">
-              <label>${ar ? "عمود القيمة الرقمية" : "Numeric Column to Sum"}</label>
-              <select id="srValCol" class="input"></select>
-            </div>
-            <div class="form-group">
-              <label>${ar ? "اسم العمود الناتج" : "Result Column Name"}</label>
-              <input id="srOutCol" class="input" placeholder="${ar ? "مثال: إجمالي الطلبات" : "e.g. Total Orders"}" />
-            </div>
-          </div>
-
-          <div class="form-grid-2">
-            <button type="button" id="runRollupNewSheetBtn" class="btn btn-primary btn-sm">${ar ? "توليد في شيت جديد" : "Create in New Sheet"}</button>
-            <button type="button" id="runRollupInPlaceBtn" class="btn btn-secondary btn-sm">${ar ? "إضافة كعمود هنا" : "Add Column Here"}</button>
-          </div>
-
-          <div style="border-top:1px solid var(--border);padding-top:10px;margin-top:4px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
-            <span class="muted-text">${ar ? "تقسيم نص عمود (Text-to-Columns) أو دمج عمودين:" : "Split or Combine Columns:"}</span>
-            <button type="button" id="openSplitCombineBtn" class="btn btn-ghost btn-sm">${ar ? "تقسيم / دمج الأعمدة" : "Split / Combine"}</button>
-          </div>
-        </div>
-      </div>
-    `;
-
-    if ($("smartTabRecipes")) bindRecipeButtons($("smartTabRecipes"));
-
-    // --- Helper to sync dynamic target sheet columns for Lookup ---
-    function syncLookupTargetCols() {
-      const tgtMeta = getSheetMeta($("slTargetSheet").value) || fallbackTarget;
-      const srcKey = $("slSourceKey").value;
-      $("slTargetKey").innerHTML = tgtMeta.columns.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("");
-      if (tgtMeta.columns.includes(srcKey)) {
-        $("slTargetKey").value = srcKey;
-      } else {
-        const shared = tgtMeta.columns.find((c) => meta.columns.includes(c));
-        if (shared) {
-          $("slSourceKey").value = shared;
-          $("slTargetKey").value = shared;
+        function syncCompareCols() {
+          const sb = getSheetMeta(ws.querySelector("#scSheetB").value) || fallbackTarget;
+          const keyA = ws.querySelector("#scKeyA").value;
+          ws.querySelector("#scKeyASamples").innerHTML = sampleChipsHtml(meta, keyA, false);
+          ws.querySelector("#scKeyB").innerHTML = sb.columns.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("");
+          if (sb.columns.includes(keyA)) ws.querySelector("#scKeyB").value = keyA;
+          ws.querySelector("#scKeyBSamples").innerHTML = sampleChipsHtml(sb, ws.querySelector("#scKeyB").value, false);
+          ws.querySelector("#scValB").innerHTML =
+            `<option value="">${ar ? "بدون مقارنة قيمة" : "None"}</option>` +
+            sb.columns.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("");
+          if (sb.recommended_value_col) ws.querySelector("#scValB").value = sb.recommended_value_col;
+          ws.querySelector("#scOutName").value = (ar ? `مطابقة_${meta.name}_${sb.name}` : `Compare_${meta.name}_${sb.name}`).slice(0, 28);
         }
-      }
-      const chosenKey = $("slTargetKey").value;
-      $("slPullColsBox").innerHTML = tgtMeta.columns
-        .filter((c) => c !== chosenKey)
-        .map(
-          (c, idx) => `
-          <label class="check-pill">
-            <input type="checkbox" class="sl-pull-chk" value="${escapeHtml(c)}" ${idx < 3 ? "checked" : ""} />
-            <span>${escapeHtml(c)}</span>
-          </label>`
-        )
-        .join("") || `<span class="muted-text">—</span>`;
-      $("slNewName").value = `${meta.name} + ${tgtMeta.name}`.slice(0, 28);
-    }
-
-    $("slTargetSheet").addEventListener("change", syncLookupTargetCols);
-    $("slSourceKey").addEventListener("change", syncLookupTargetCols);
-    $("slTargetKey").addEventListener("change", () => {
-      const tgtMeta = getSheetMeta($("slTargetSheet").value) || fallbackTarget;
-      const chosenKey = $("slTargetKey").value;
-      $("slPullColsBox").innerHTML = tgtMeta.columns
-        .filter((c) => c !== chosenKey)
-        .map(
-          (c, idx) => `
-          <label class="check-pill">
-            <input type="checkbox" class="sl-pull-chk" value="${escapeHtml(c)}" ${idx < 3 ? "checked" : ""} />
-            <span>${escapeHtml(c)}</span>
-          </label>`
-        )
-        .join("");
-    });
-    $("slMode").addEventListener("change", () => {
-      $("slNewNameWrap").classList.toggle("hidden", $("slMode").value !== "new_sheet");
-    });
-    syncLookupTargetCols();
-
-    $("runSmartLookupBtn").addEventListener("click", async () => {
-      const pull_columns = Array.from(panel.querySelectorAll(".sl-pull-chk:checked")).map((el) => el.value);
-      if (!pull_columns.length) {
-        return showToast(ar ? "اختر عموداً واحداً على الأقل لجلبه" : "Select at least one column to pull", "warn");
-      }
-      try {
-        const res = await api(`/api/sheet/${encodeURIComponent(meta.name)}/smart/lookup`, {
-          method: "POST",
-          body: {
-            source_key: $("slSourceKey").value,
-            target_sheet: $("slTargetSheet").value,
-            target_key: $("slTargetKey").value,
-            pull_columns,
-            not_found_value: $("slFallback").value,
-            mode: $("slMode").value,
-            new_sheet_name: $("slNewName").value.trim() || null,
-          },
+        ws.querySelector("#scSheetB").addEventListener("change", syncCompareCols);
+        ws.querySelector("#scKeyA").addEventListener("change", syncCompareCols);
+        ws.querySelector("#scKeyB").addEventListener("change", () => {
+          const sb = getSheetMeta(ws.querySelector("#scSheetB").value) || fallbackTarget;
+          ws.querySelector("#scKeyBSamples").innerHTML = sampleChipsHtml(sb, ws.querySelector("#scKeyB").value, false);
         });
-        state.workbook = res.workbook;
-        showToast(
-          ar
-            ? `تمت مطابقة ${res.matched_rows} من أصل ${res.total_rows} سجل بنجاح!`
-            : `Matched ${res.matched_rows} of ${res.total_rows} rows!`
-        );
-        openSheetPage(res.target_sheet_name, "data");
-      } catch (err) {
-        showToast(err.message, "error");
-      }
-    });
+        syncCompareCols();
 
-    // --- Smart Filter-to-Sheet ---
-    $("runSmartFilterSheetBtn").addEventListener("click", async () => {
-      const col = $("sfCol").value;
-      const op = $("sfOp").value;
-      const val = $("sfVal").value;
-      const sortCol = $("sfSortCol").value || null;
-      const newName = $("sfNewName").value.trim() || `Filtered_${meta.name}`;
-      try {
-        const res = await api(`/api/sheet/${encodeURIComponent(meta.name)}/smart/filter-to-sheet`, {
-          method: "POST",
-          body: {
-            filters: [{ column: col, op, value: val }],
-            filter_logic: "and",
-            sort_by: sortCol,
-            sort_dir: "desc",
-            new_sheet_name: newName,
-          },
+        ws.querySelector("#runCompareSheetsBtn").addEventListener("click", async () => {
+          try {
+            const res = await api("/api/smart/compare-sheets", {
+              method: "POST",
+              body: {
+                sheet_a: meta.name,
+                key_a: ws.querySelector("#scKeyA").value,
+                val_a: ws.querySelector("#scValA").value || null,
+                sheet_b: ws.querySelector("#scSheetB").value,
+                key_b: ws.querySelector("#scKeyB").value,
+                val_b: ws.querySelector("#scValB").value || null,
+                only_differences: ws.querySelector("#scOnlyDiff").checked,
+                tolerance: Number(ws.querySelector("#scTolerance").value) || 0,
+                new_sheet_name: ws.querySelector("#scOutName").value.trim() || null,
+              },
+            });
+            state.workbook = res.workbook;
+            showToast(
+              ar
+                ? `المطابقة اكتملت: ${res.exact_matches} متطابق، ${res.mismatches} اختلاف قيمة، ${res.only_in_a + res.only_in_b} مفقود.`
+                : `Compared: ${res.exact_matches} matched, ${res.mismatches} mismatches, ${res.only_in_a + res.only_in_b} missing.`
+            );
+            openSheetPage(res.new_sheet_name, "data");
+          } catch (err) {
+            showToast(err.message, "error");
+          }
         });
-        state.workbook = res.workbook;
-        showToast(
-          ar
-            ? `تم استخراج ${res.extracted_rows} سجل في الشيت الجديد «${res.new_sheet_name}»!`
-            : `Extracted ${res.extracted_rows} rows into '${res.new_sheet_name}'!`
-        );
-        openSheetPage(res.new_sheet_name, "data");
-      } catch (err) {
-        showToast(err.message, "error");
+        return;
       }
-    });
 
-    // --- Compare Two Sheets ---
-    if (meta.recommended_value_col) $("scValA").value = meta.recommended_value_col;
-    const bankSheet = otherSheets.find((s) => s.name.includes("البنك") || s.name.toLowerCase().includes("bank"));
-    if (bankSheet) $("scSheetB").value = bankSheet.name;
-
-    function syncCompareTargetCols() {
-      const sb = getSheetMeta($("scSheetB").value) || fallbackTarget;
-      $("scKeyB").innerHTML = sb.columns.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("");
-      if (sb.columns.includes($("scKeyA").value)) $("scKeyB").value = $("scKeyA").value;
-      $("scValB").innerHTML =
-        `<option value="">${ar ? "بدون مقارنة قيمة" : "None"}</option>` +
-        sb.columns.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("");
-      if (sb.recommended_value_col) $("scValB").value = sb.recommended_value_col;
-    }
-    $("scSheetB").addEventListener("change", syncCompareTargetCols);
-    $("scKeyA").addEventListener("change", syncCompareTargetCols);
-    syncCompareTargetCols();
-
-    $("runCompareSheetsBtn").addEventListener("click", async () => {
-      try {
-        const res = await api("/api/smart/compare-sheets", {
-          method: "POST",
-          body: {
-            sheet_a: meta.name,
-            key_a: $("scKeyA").value,
-            val_a: $("scValA").value || null,
-            sheet_b: $("scSheetB").value,
-            key_b: $("scKeyB").value,
-            val_b: $("scValB").value || null,
-            only_differences: $("scOnlyDiff").checked,
-          },
-        });
-        state.workbook = res.workbook;
-        showToast(
-          ar
-            ? `المطابقة اكتملت: ${res.exact_matches} متطابق، ${res.mismatches} اختلاف قيمة، ${res.only_in_a + res.only_in_b} غير موجود بالطرف الآخر!`
-            : `Compared: ${res.exact_matches} matched, ${res.mismatches} mismatches, ${res.only_in_a + res.only_in_b} missing!`
-        );
-        openSheetPage(res.new_sheet_name, "data");
-      } catch (err) {
-        showToast(err.message, "error");
-      }
-    });
-
-    // --- Conditional Rollup (SUMIFS / COUNTIFS) ---
-    function syncRollupCols() {
-      const det = getSheetMeta($("srDetailSheet").value) || fallbackTarget;
-      $("srDetailKey").innerHTML = det.columns.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("");
-      const shared = det.columns.find((c) => meta.columns.includes(c));
-      if (shared) {
-        $("srSourceKey").value = shared;
-        $("srDetailKey").value = shared;
-      }
-      const numCols = det.numeric_columns.length ? det.numeric_columns : det.columns;
-      $("srValCol").innerHTML = numCols.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("");
-      if (det.recommended_value_col) $("srValCol").value = det.recommended_value_col;
-      $("srValCol").disabled = $("srAgg").value === "count";
-    }
-    $("srDetailSheet").addEventListener("change", syncRollupCols);
-    $("srAgg").addEventListener("change", () => {
-      $("srValCol").disabled = $("srAgg").value === "count";
-    });
-    syncRollupCols();
-
-    async function executeRollup(mode) {
-      try {
-        const res = await api(`/api/sheet/${encodeURIComponent(meta.name)}/smart/rollup`, {
-          method: "POST",
-          body: {
-            source_key: $("srSourceKey").value,
-            detail_sheet: $("srDetailSheet").value,
-            detail_key: $("srDetailKey").value,
-            agg: $("srAgg").value,
-            value_col: $("srAgg").value === "count" ? null : $("srValCol").value,
-            result_col_name: $("srOutCol").value.trim() || null,
-            mode,
-          },
-        });
-        state.workbook = res.workbook;
-        showToast(ar ? `تم حساب «${res.result_column}» بنجاح!` : `Computed '${res.result_column}'!`);
-        openSheetPage(res.target_sheet_name, "data");
-      } catch (err) {
-        showToast(err.message, "error");
-      }
-    }
-    $("runRollupNewSheetBtn").addEventListener("click", () => executeRollup("new_sheet"));
-    $("runRollupInPlaceBtn").addEventListener("click", () => executeRollup("in_place"));
-
-    // --- Split / Combine Columns Modal ---
-    $("openSplitCombineBtn").addEventListener("click", () => {
-      const colChecks = meta.columns
-        .map(
-          (c, i) => `
-          <label class="check-pill">
-            <input type="checkbox" class="comb-col-chk" value="${escapeHtml(c)}" ${i < 2 ? "checked" : ""} />
-            <span>${escapeHtml(c)}</span>
-          </label>`
-        )
-        .join("");
-
-      openModal({
-        title: ar ? "تقسيم عمود أو دمج عدة أعمدة" : "Split or Combine Columns",
-        bodyHtml: `
-          <div class="tool-section">
-            <h4>${ar ? "1. تقسيم عمود إلى عدة أعمدة (Text to Columns)" : "1. Split Column by Delimiter"}</h4>
-            <div class="form-grid-2">
-              <select id="spCol" class="input">${srcColsOpts}</select>
-              <input id="spDelim" class="input" value="-" placeholder="${ar ? "الفاصل مثل - أو مسافة" : "Delimiter e.g. - or space"}" />
+      // =====================================================
+      // 3) CONDITIONAL ROLLUP (SUMIFS / COUNTIFS / AVERAGEIFS)
+      // =====================================================
+      if (toolId === "rollup") {
+        ws.innerHTML = `
+          <div class="smart-ws-header">
+            <div class="smart-ws-title-group">
+              <div class="feature-icon cyan" style="margin:0;flex-shrink:0;">${svgIcon("sigma", 20)}</div>
+              <div>
+                <h3>${ar ? "الملخص الشرطي عبر الشيتات" : "Cross-Sheet Conditional Rollup"}</h3>
+                <p>${ar ? "احسب مجموع أو عدد أو متوسط السجلات المرتبطة من شيت التفاصيل (مع شرط اختياري مثل المدفوعة فقط) بدون كتابة SUMIFS." : "Sum, Count, or Average matching records from a detail sheet — with an optional filter condition — zero SUMIFS formulas."}</p>
+              </div>
             </div>
-            <button type="button" id="runSplitBtn" class="btn btn-primary btn-sm">${ar ? "تقسيم العمود الآن" : "Split Column"}</button>
+            <span class="excel-equiv-pill">SUMIFS / COUNTIFS</span>
           </div>
-          <div class="tool-section">
-            <h4>${ar ? "2. دمج عمودين أو أكثر في عمود جديد (CONCAT)" : "2. Combine Columns"}</h4>
-            <div class="check-pills-grid">${colChecks}</div>
-            <div class="form-grid-2">
-              <input id="cbSep" class="input" value=" - " placeholder="${ar ? "الفاصل بين القيم" : "Separator"}" />
-              <input id="cbName" class="input" placeholder="${ar ? "اسم العمود المدمج الجديد" : "New column name"}" />
+
+          <div class="smart-ws-body">
+            <div class="smart-step">
+              <div class="smart-step-head">
+                <span class="smart-step-label"><span class="step-num">1</span>${ar ? "ربط الشيت الحالي بشيت التفاصيل" : "Link Current Sheet to Detail Sheet"}</span>
+              </div>
+              <div class="form-group">
+                <label>${ar ? "شيت التفاصيل للجمع منه" : "Detail Sheet to Aggregate"}</label>
+                <select id="srDetailSheet" class="input">${targetSheetOpts}</select>
+              </div>
+              <div class="key-bridge-grid">
+                <div class="form-group">
+                  <label>${ar ? `المفتاح هنا (${meta.name})` : `Key in (${meta.name})`}</label>
+                  <select id="srSourceKey" class="input">${srcColsOpts}</select>
+                  <div id="srSrcSamples" class="sample-chips"></div>
+                </div>
+                <div class="key-bridge-arrow" aria-hidden="true">${svgIcon("bridge", 16)}</div>
+                <div class="form-group">
+                  <label>${ar ? "المفتاح المطابق في شيت التفاصيل" : "Matching Key in Detail Sheet"}</label>
+                  <select id="srDetailKey" class="input"></select>
+                  <div id="srDetSamples" class="sample-chips"></div>
+                </div>
+              </div>
             </div>
-            <button type="button" id="runCombineBtn" class="btn btn-secondary btn-sm">${ar ? "دمج الأعمدة المختارة" : "Combine Selected"}</button>
+
+            <div class="smart-step">
+              <div class="smart-step-head">
+                <span class="smart-step-label"><span class="step-num">2</span>${ar ? "العملية الحسابية وشرط التصفية (اختياري)" : "Aggregation & Optional Condition"}</span>
+              </div>
+              <div class="form-grid-3">
+                <div class="form-group">
+                  <label>${ar ? "العملية الحسابية" : "Operation"}</label>
+                  <select id="srAgg" class="input">
+                    <option value="sum">${ar ? "المجموع (SUMIFS)" : "Sum (SUMIFS)"}</option>
+                    <option value="count">${ar ? "العدد (COUNTIFS)" : "Count (COUNTIFS)"}</option>
+                    <option value="avg">${ar ? "المتوسط (AVERAGEIFS)" : "Average (AVERAGEIFS)"}</option>
+                    <option value="max">${ar ? "الأعلى (MAXIFS)" : "Max (MAXIFS)"}</option>
+                    <option value="min">${ar ? "الأدنى (MINIFS)" : "Min (MINIFS)"}</option>
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label>${ar ? "عمود القيمة الرقمية" : "Numeric Column"}</label>
+                  <select id="srValCol" class="input"></select>
+                </div>
+                <div class="form-group">
+                  <label>${ar ? "اسم العمود الناتج" : "Result Column Name"}</label>
+                  <input id="srOutCol" class="input" placeholder="${ar ? "مثال: إجمالي الطلبات" : "e.g. Total Orders"}" />
+                </div>
+              </div>
+
+              <label class="toggle-row">
+                <span class="toggle-row-text">
+                  <span class="toggle-row-title">${ar ? "تطبيق شرط تصفية قبل الجمع (مثل الحالة = مدفوعة)" : "Apply filter condition before aggregating"}</span>
+                  <span class="toggle-row-sub">${ar ? "يحسب فقط السجلات التي تحقق الشرط من شيت التفاصيل" : "Only aggregates detail rows matching your condition"}</span>
+                </span>
+                <span class="toggle-switch">
+                  <input type="checkbox" id="srUseCond" />
+                  <span class="toggle-slider"></span>
+                </span>
+              </label>
+
+              <div id="srCondBox" class="form-grid-3 hidden">
+                <div class="form-group">
+                  <label>${ar ? "عمود الشرط في التفاصيل" : "Condition Column"}</label>
+                  <select id="srCondCol" class="input"></select>
+                </div>
+                <div class="form-group">
+                  <label>${ar ? "الشرط" : "Operator"}</label>
+                  <select id="srCondOp" class="input">${filterOpOptionsHtml()}</select>
+                </div>
+                <div class="form-group">
+                  <label>${ar ? "القيمة المطلوبة" : "Condition Value"}</label>
+                  <input id="srCondVal" class="input" placeholder="${ar ? "مثال: مدفوعة" : "e.g. Paid"}" />
+                  <div id="srCondSamples" class="sample-chips"></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="smart-step">
+              <div class="smart-step-head">
+                <span class="smart-step-label"><span class="step-num">3</span>${ar ? "مكان وضع النتيجة" : "Output Destination"}</span>
+              </div>
+              <div class="form-grid-2">
+                <div class="form-group">
+                  <label>${ar ? "طريقة الإخراج" : "Output Mode"}</label>
+                  <div id="srModeSeg" class="segmented-control">
+                    <button type="button" class="segmented-btn active" data-val="new_sheet">${ar ? "شيت ملخص جديد" : "New Summary Sheet"}</button>
+                    <button type="button" class="segmented-btn" data-val="in_place">${ar ? "إضافة كعمود هنا" : "Add Column Here"}</button>
+                  </div>
+                </div>
+                <div class="form-group" id="srNewSheetWrap">
+                  <label>${ar ? "اسم الشيت الجديد" : "New Sheet Name"}</label>
+                  <input id="srNewSheetName" class="input" value="${ar ? `ملخص_${meta.name}` : `Rollup_${meta.name}`}" />
+                </div>
+              </div>
+            </div>
           </div>
-        `,
-        onMount: (body, close) => {
-          body.querySelector("#runSplitBtn").addEventListener("click", async () => {
-            try {
+
+          <div class="smart-ws-footer">
+            <span class="smart-ws-footer-note">${svgIcon("check", 15)} ${ar ? "يحسب كل صف بدقة ويعطي 0 عند عدم وجود سجلات مطابقة" : "Computes exact rollup per row and defaults to 0 when unmatched"}</span>
+            <button type="button" id="runRollupBtn" class="btn btn-primary">
+              ${svgIcon("sigma", 16)}
+              <span>${ar ? "حساب وتوليد الملخص الآن" : "Compute Rollup Now"}</span>
+            </button>
+          </div>
+        `;
+
+        wireSegmented(ws, "#srModeSeg", (val) => {
+          ws.querySelector("#srNewSheetWrap").classList.toggle("hidden", val !== "new_sheet");
+        });
+
+        function updateRollupCondSamples() {
+          const det = getSheetMeta(ws.querySelector("#srDetailSheet").value) || fallbackTarget;
+          const col = ws.querySelector("#srCondCol").value;
+          const box = ws.querySelector("#srCondSamples");
+          box.innerHTML = sampleChipsHtml(det, col, true);
+          box.querySelectorAll("[data-pick-val]").forEach((chip) => {
+            chip.addEventListener("click", () => {
+              ws.querySelector("#srCondVal").value = chip.dataset.pickVal;
+            });
+          });
+        }
+
+        function syncRollupCols() {
+          const det = getSheetMeta(ws.querySelector("#srDetailSheet").value) || fallbackTarget;
+          ws.querySelector("#srDetailKey").innerHTML = det.columns.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("");
+          ws.querySelector("#srCondCol").innerHTML = det.columns.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("");
+          const shared = det.columns.find((c) => meta.columns.includes(c));
+          if (shared) {
+            ws.querySelector("#srSourceKey").value = shared;
+            ws.querySelector("#srDetailKey").value = shared;
+          }
+          const numCols = det.numeric_columns.length ? det.numeric_columns : det.columns;
+          ws.querySelector("#srValCol").innerHTML = numCols.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("");
+          if (det.recommended_value_col) ws.querySelector("#srValCol").value = det.recommended_value_col;
+          ws.querySelector("#srValCol").disabled = ws.querySelector("#srAgg").value === "count";
+          ws.querySelector("#srSrcSamples").innerHTML = sampleChipsHtml(meta, ws.querySelector("#srSourceKey").value, false);
+          ws.querySelector("#srDetSamples").innerHTML = sampleChipsHtml(det, ws.querySelector("#srDetailKey").value, false);
+          updateRollupCondSamples();
+        }
+
+        ws.querySelector("#srDetailSheet").addEventListener("change", syncRollupCols);
+        ws.querySelector("#srSourceKey").addEventListener("change", () => {
+          ws.querySelector("#srSrcSamples").innerHTML = sampleChipsHtml(meta, ws.querySelector("#srSourceKey").value, false);
+        });
+        ws.querySelector("#srDetailKey").addEventListener("change", () => {
+          const det = getSheetMeta(ws.querySelector("#srDetailSheet").value) || fallbackTarget;
+          ws.querySelector("#srDetSamples").innerHTML = sampleChipsHtml(det, ws.querySelector("#srDetailKey").value, false);
+        });
+        ws.querySelector("#srCondCol").addEventListener("change", updateRollupCondSamples);
+        ws.querySelector("#srAgg").addEventListener("change", () => {
+          ws.querySelector("#srValCol").disabled = ws.querySelector("#srAgg").value === "count";
+        });
+        ws.querySelector("#srUseCond").addEventListener("change", (e) => {
+          ws.querySelector("#srCondBox").classList.toggle("hidden", !e.target.checked);
+        });
+        syncRollupCols();
+
+        ws.querySelector("#runRollupBtn").addEventListener("click", async () => {
+          const useCond = ws.querySelector("#srUseCond").checked;
+          const mode = getSegmentedVal(ws, "#srModeSeg", "new_sheet");
+          try {
+            const res = await api(`/api/sheet/${encodeURIComponent(meta.name)}/smart/rollup`, {
+              method: "POST",
+              body: {
+                source_key: ws.querySelector("#srSourceKey").value,
+                detail_sheet: ws.querySelector("#srDetailSheet").value,
+                detail_key: ws.querySelector("#srDetailKey").value,
+                agg: ws.querySelector("#srAgg").value,
+                value_col: ws.querySelector("#srAgg").value === "count" ? null : ws.querySelector("#srValCol").value,
+                condition_col: useCond ? ws.querySelector("#srCondCol").value : null,
+                condition_op: useCond ? ws.querySelector("#srCondOp").value : "equals",
+                condition_val: useCond ? ws.querySelector("#srCondVal").value : "",
+                result_col_name: ws.querySelector("#srOutCol").value.trim() || null,
+                mode,
+                new_sheet_name: mode === "new_sheet" ? ws.querySelector("#srNewSheetName").value.trim() || null : null,
+              },
+            });
+            state.workbook = res.workbook;
+            showToast(ar ? `تم حساب «${res.result_column}» بنجاح!` : `Computed '${res.result_column}'!`);
+            openSheetPage(res.target_sheet_name, "data");
+          } catch (err) {
+            showToast(err.message, "error");
+          }
+        });
+        return;
+      }
+
+      // =====================================================
+      // 4) NEW: APPEND / STACK MULTIPLE SHEETS (Power Query Append)
+      // =====================================================
+      if (toolId === "append") {
+        const sheetPills = allSheets
+          .map(
+            (s, i) => `
+            <label class="check-pill">
+              <input type="checkbox" class="ap-sheet-chk" value="${escapeHtml(s.name)}" data-rows="${s.row_count}" ${i < 2 ? "checked" : ""} />
+              <span>${escapeHtml(s.name)}</span>
+              <span class="muted-text" style="font-size:11px;">(${s.row_count})</span>
+            </label>`
+          )
+          .join("");
+
+        ws.innerHTML = `
+          <div class="smart-ws-header">
+            <div class="smart-ws-title-group">
+              <div class="feature-icon amber" style="margin:0;flex-shrink:0;">${svgIcon("layers", 20)}</div>
+              <div>
+                <h3>${ar ? "دمج وتكديس عدة شيتات في شيت واحد" : "Append / Stack Multiple Sheets"}</h3>
+                <p>${ar ? "اجمع شيتات الأشهر أو الفروع عمودياً في شيت رئيسي موحد مع توحيد الأعمدة وإضافة عمود يوضح مصدر كل سجل." : "Stack monthly or branch sheets vertically into one master table with automatic column alignment and source tagging."}</p>
+              </div>
+            </div>
+            <span class="excel-equiv-pill">Power Query Append</span>
+          </div>
+
+          <div class="smart-ws-body">
+            <div class="smart-step">
+              <div class="smart-step-head">
+                <span class="smart-step-label"><span class="step-num">1</span>${ar ? "اختر الشيتات المراد دمجها (شيتين على الأقل)" : "Select Sheets to Stack (2 or more)"}</span>
+              </div>
+              <div class="check-pills-wrap">
+                <div class="check-pills-bar">
+                  <span class="muted-text">${ar ? "الشيتات المحددة" : "Selected sheets"} <span id="apSelCount" class="count-pill">0</span></span>
+                  <div class="check-pills-actions">
+                    <button type="button" id="apSelectAll" class="mini-link-btn">${ar ? "تحديد الكل" : "Select All"}</button>
+                    <button type="button" id="apClearAll" class="mini-link-btn">${ar ? "مسح" : "Clear"}</button>
+                  </div>
+                </div>
+                <div class="check-pills-grid">${sheetPills}</div>
+              </div>
+            </div>
+
+            <div class="smart-step">
+              <div class="smart-step-head">
+                <span class="smart-step-label"><span class="step-num">2</span>${ar ? "محاذاة الأعمدة وإعدادات الإخراج" : "Column Alignment & Output"}</span>
+              </div>
+              <div class="form-grid-2">
+                <div class="form-group">
+                  <label>${ar ? "التعامل مع اختلاف الأعمدة" : "Column Alignment Mode"}</label>
+                  <div id="apAlignSeg" class="segmented-control">
+                    <button type="button" class="segmented-btn active" data-val="union">${ar ? "كل الأعمدة (Union)" : "All Columns (Union)"}</button>
+                    <button type="button" class="segmented-btn" data-val="intersection">${ar ? "المشتركة فقط" : "Shared Only"}</button>
+                  </div>
+                </div>
+                <div class="form-group">
+                  <label>${ar ? "اسم الشيت الموحد الجديد" : "Unified Output Sheet Name"}</label>
+                  <input id="apOutName" class="input" value="${ar ? "شيت_موحد" : "Master_Combined"}" />
+                </div>
+              </div>
+
+              <label class="toggle-row">
+                <span class="toggle-row-text">
+                  <span class="toggle-row-title">${ar ? "إضافة عمود «مصدر الشيت» لكل صف" : "Add 'Source Sheet' tracking column"}</span>
+                  <span class="toggle-row-sub">${ar ? "يحفظ اسم الشيت الأصلي بجانب كل سجل لتسهيل التصفية والتحليل" : "Keeps original sheet name on every row for easy filtering"}</span>
+                </span>
+                <span class="toggle-switch">
+                  <input type="checkbox" id="apIncludeSrc" checked />
+                  <span class="toggle-slider"></span>
+                </span>
+              </label>
+
+              <div class="live-preview-box">
+                <div class="live-preview-title">${svgIcon("eye", 14)} ${ar ? "معاينة سريعة للدمج" : "Stack Preview"}</div>
+                <div id="apLivePreview" class="live-preview-content"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="smart-ws-footer">
+            <span class="smart-ws-footer-note">${svgIcon("check", 15)} ${ar ? "لا يغيّر الشيتات الأصلية — ينشئ شيتاً موحداً جديداً" : "Non-destructive — creates a brand-new unified sheet"}</span>
+            <button type="button" id="runAppendSheetsBtn" class="btn btn-primary">
+              ${svgIcon("layers", 16)}
+              <span>${ar ? "دمج الشيتات المحددة الآن" : "Append Selected Sheets"}</span>
+            </button>
+          </div>
+        `;
+
+        wireSegmented(ws, "#apAlignSeg");
+
+        function updateAppendPreview() {
+          const checked = Array.from(ws.querySelectorAll(".ap-sheet-chk:checked"));
+          ws.querySelector("#apSelCount").textContent = String(checked.length);
+          const totalRows = checked.reduce((acc, el) => acc + (Number(el.dataset.rows) || 0), 0);
+          const box = ws.querySelector("#apLivePreview");
+          if (checked.length < 2) {
+            box.innerHTML = `<span class="muted-text">${ar ? "اختر شيتين على الأقل للدمج" : "Pick at least 2 sheets to stack"}</span>`;
+          } else {
+            box.innerHTML =
+              checked.map((c) => `<span class="preview-token">${escapeHtml(c.value)}</span>`).join(`<span class="muted-text">+</span>`) +
+              `<span class="preview-token accent">${ar ? `= ${totalRows.toLocaleString()} سجل إجمالي` : `= ${totalRows.toLocaleString()} total rows`}</span>`;
+          }
+        }
+
+        ws.querySelectorAll(".ap-sheet-chk").forEach((c) => c.addEventListener("change", updateAppendPreview));
+        ws.querySelector("#apSelectAll").addEventListener("click", () => {
+          ws.querySelectorAll(".ap-sheet-chk").forEach((c) => (c.checked = true));
+          updateAppendPreview();
+        });
+        ws.querySelector("#apClearAll").addEventListener("click", () => {
+          ws.querySelectorAll(".ap-sheet-chk").forEach((c) => (c.checked = false));
+          updateAppendPreview();
+        });
+        updateAppendPreview();
+
+        ws.querySelector("#runAppendSheetsBtn").addEventListener("click", async () => {
+          const sheet_names = Array.from(ws.querySelectorAll(".ap-sheet-chk:checked")).map((c) => c.value);
+          if (sheet_names.length < 2) {
+            return showToast(ar ? "اختر شيتين على الأقل للدمج" : "Select at least 2 sheets", "warn");
+          }
+          try {
+            const res = await api("/api/smart/append-sheets", {
+              method: "POST",
+              body: {
+                sheet_names,
+                align_mode: getSegmentedVal(ws, "#apAlignSeg", "union"),
+                include_source_col: ws.querySelector("#apIncludeSrc").checked,
+                new_sheet_name: ws.querySelector("#apOutName").value.trim() || null,
+              },
+            });
+            state.workbook = res.workbook;
+            showToast(
+              ar
+                ? `تم دمج ${res.merged_sheets_count} شيتات (${res.total_rows} سجل) في «${res.new_sheet_name}»!`
+                : `Stacked ${res.merged_sheets_count} sheets (${res.total_rows} rows) into '${res.new_sheet_name}'!`
+            );
+            openSheetPage(res.new_sheet_name, "data");
+          } catch (err) {
+            showToast(err.message, "error");
+          }
+        });
+        return;
+      }
+
+      // =====================================================
+      // 5) SMART FILTER & EXTRACT TO NEW SHEET (Multi-Rule Visual FILTER)
+      // =====================================================
+      if (toolId === "filter") {
+        const colChecks = meta.columns
+          .map(
+            (c) => `
+            <label class="check-pill">
+              <input type="checkbox" class="sf-col-chk" value="${escapeHtml(c)}" checked />
+              <span>${escapeHtml(c)}</span>
+            </label>`
+          )
+          .join("");
+
+        ws.innerHTML = `
+          <div class="smart-ws-header">
+            <div class="smart-ws-title-group">
+              <div class="feature-icon blue" style="margin:0;flex-shrink:0;">${svgIcon("filter", 20)}</div>
+              <div>
+                <h3>${ar ? "استخراج شيت مفلتر بشروط متعددة" : "Extract Filtered Sheet (Multi-Condition)"}</h3>
+                <p>${ar ? "أضف شرطاً أو أكثر، اختر الأعمدة المطلوبة فقط، ورتّب النتيجة في شيت مستقل جاهز للتصدير والمشاركة." : "Combine multiple filter rules, pick output columns, and sort directly into a clean standalone sheet."}</p>
+              </div>
+            </div>
+            <span class="excel-equiv-pill">FILTER + SORT</span>
+          </div>
+
+          <div class="smart-ws-body">
+            <div class="smart-step">
+              <div class="smart-step-head">
+                <span class="smart-step-label"><span class="step-num">1</span>${ar ? "شروط الاستخراج" : "Filter Conditions"}</span>
+                <div style="display:flex;align-items:center;gap:8px;">
+                  <div id="sfLogicSeg" class="segmented-control" style="width:auto;">
+                    <button type="button" class="segmented-btn active" data-val="and">${ar ? "كل الشروط (AND)" : "ALL (AND)"}</button>
+                    <button type="button" class="segmented-btn" data-val="or">${ar ? "أي شرط (OR)" : "ANY (OR)"}</button>
+                  </div>
+                  <button type="button" id="sfAddCondBtn" class="btn btn-secondary btn-sm">
+                    ${svgIcon("plus", 14)}
+                    <span>${ar ? "شرط إضافي" : "Add Rule"}</span>
+                  </button>
+                </div>
+              </div>
+              <div id="sfRulesList" class="rule-list"></div>
+            </div>
+
+            <div class="smart-step">
+              <div class="smart-step-head">
+                <span class="smart-step-label"><span class="step-num">2</span>${ar ? "الترتيب والأعمدة المستخرجة" : "Sorting & Output Columns"}</span>
+              </div>
+              <div class="form-grid-3">
+                <div class="form-group">
+                  <label>${ar ? "ترتيب النتيجة حسب" : "Sort By"}</label>
+                  <select id="sfSortCol" class="input">
+                    <option value="">${ar ? "بدون ترتيب إضافي" : "Keep original order"}</option>
+                    ${srcColsOpts}
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label>${ar ? "اتجاه الترتيب" : "Sort Direction"}</label>
+                  <div id="sfSortDirSeg" class="segmented-control">
+                    <button type="button" class="segmented-btn active" data-val="desc">${ar ? "تنازلي ↓" : "Desc ↓"}</button>
+                    <button type="button" class="segmented-btn" data-val="asc">${ar ? "تصاعدي ↑" : "Asc ↑"}</button>
+                  </div>
+                </div>
+                <div class="form-group">
+                  <label>${ar ? "اسم الشيت المستخرج الجديد" : "New Extracted Sheet Name"}</label>
+                  <input id="sfNewName" class="input" value="${ar ? `مستخرج_${meta.name}` : `Extracted_${meta.name}`}" />
+                </div>
+              </div>
+
+              <div class="check-pills-wrap">
+                <div class="check-pills-bar">
+                  <span class="muted-text">${ar ? "الأعمدة المضمّنة في الشيت الجديد" : "Columns to include"}</span>
+                  <div class="check-pills-actions">
+                    <button type="button" id="sfColsAll" class="mini-link-btn">${ar ? "تحديد الكل" : "All"}</button>
+                    <button type="button" id="sfColsNone" class="mini-link-btn">${ar ? "مسح" : "Clear"}</button>
+                  </div>
+                </div>
+                <div class="check-pills-grid">${colChecks}</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="smart-ws-footer">
+            <span class="smart-ws-footer-note">${svgIcon("check", 15)} ${ar ? "يمكنك الضغط على أي قيمة مقترحة أسفل الحقل لتعبئتها فوراً" : "Click any suggested sample chip to fill filter values fast"}</span>
+            <button type="button" id="runSmartFilterSheetBtn" class="btn btn-primary">
+              ${svgIcon("filter", 16)}
+              <span>${ar ? "توليد الشيت المفلتر الآن" : "Create Filtered Sheet"}</span>
+            </button>
+          </div>
+        `;
+
+        wireSegmented(ws, "#sfLogicSeg");
+        wireSegmented(ws, "#sfSortDirSeg");
+
+        const rulesList = ws.querySelector("#sfRulesList");
+
+        function addFilterRow() {
+          const idx = rulesList.children.length + 1;
+          const row = document.createElement("div");
+          row.className = "rule-row-card";
+          row.innerHTML = `
+            <span class="rule-index-badge">#${idx}</span>
+            <div class="form-group">
+              <label>${ar ? "العمود" : "Column"}</label>
+              <select class="input sf-r-col">${srcColsOpts}</select>
+            </div>
+            <div class="form-group">
+              <label>${ar ? "الشرط" : "Condition"}</label>
+              <select class="input sf-r-op">${filterOpOptionsHtml()}</select>
+            </div>
+            <div class="form-group sf-r-val-wrap">
+              <label>${ar ? "القيمة" : "Value"}</label>
+              <div style="display:flex;gap:6px;">
+                <input class="input sf-r-val" placeholder="${ar ? "اكتب القيمة أو اختر أدناه" : "Value or pick below"}" />
+                <input class="input sf-r-val2 hidden" placeholder="${ar ? "إلى..." : "To..."}" />
+              </div>
+              <div class="sample-chips sf-r-samples"></div>
+            </div>
+            <button type="button" class="icon-btn danger sf-r-del" title="${ar ? "حذف الشرط" : "Remove"}" style="height:40px;width:40px;">
+              ${svgIcon("trash", 15)}
+            </button>
+          `;
+          const colSel = row.querySelector(".sf-r-col");
+          const opSel = row.querySelector(".sf-r-op");
+          const valInp = row.querySelector(".sf-r-val");
+          const val2Inp = row.querySelector(".sf-r-val2");
+          const samplesBox = row.querySelector(".sf-r-samples");
+
+          function syncRowSamples() {
+            samplesBox.innerHTML = sampleChipsHtml(meta, colSel.value, true);
+            samplesBox.querySelectorAll("[data-pick-val]").forEach((ch) => {
+              ch.addEventListener("click", () => {
+                valInp.value = ch.dataset.pickVal;
+              });
+            });
+          }
+          colSel.addEventListener("change", syncRowSamples);
+          opSel.addEventListener("change", () => {
+            const hideVal = opSel.value === "empty" || opSel.value === "not_empty";
+            valInp.classList.toggle("hidden", hideVal);
+            samplesBox.classList.toggle("hidden", hideVal);
+            val2Inp.classList.toggle("hidden", opSel.value !== "between");
+          });
+          row.querySelector(".sf-r-del").addEventListener("click", () => {
+            if (rulesList.children.length <= 1) return;
+            row.remove();
+            Array.from(rulesList.children).forEach((el, i) => {
+              const badge = el.querySelector(".rule-index-badge");
+              if (badge) badge.textContent = `#${i + 1}`;
+            });
+          });
+          syncRowSamples();
+          rulesList.appendChild(row);
+        }
+
+        addFilterRow();
+        ws.querySelector("#sfAddCondBtn").addEventListener("click", addFilterRow);
+        ws.querySelector("#sfColsAll").addEventListener("click", () => ws.querySelectorAll(".sf-col-chk").forEach((c) => (c.checked = true)));
+        ws.querySelector("#sfColsNone").addEventListener("click", () => ws.querySelectorAll(".sf-col-chk").forEach((c) => (c.checked = false)));
+
+        ws.querySelector("#runSmartFilterSheetBtn").addEventListener("click", async () => {
+          const filters = Array.from(rulesList.querySelectorAll(".rule-row-card")).map((r) => ({
+            column: r.querySelector(".sf-r-col").value,
+            op: r.querySelector(".sf-r-op").value,
+            value: r.querySelector(".sf-r-val").value,
+            value2: r.querySelector(".sf-r-val2").value,
+          }));
+          const columns = Array.from(ws.querySelectorAll(".sf-col-chk:checked")).map((c) => c.value);
+          if (!columns.length) {
+            return showToast(ar ? "اختر عموداً واحداً على الأقل للشيت الناتج" : "Select at least one output column", "warn");
+          }
+          try {
+            const res = await api(`/api/sheet/${encodeURIComponent(meta.name)}/smart/filter-to-sheet`, {
+              method: "POST",
+              body: {
+                filters,
+                filter_logic: getSegmentedVal(ws, "#sfLogicSeg", "and"),
+                columns,
+                sort_by: ws.querySelector("#sfSortCol").value || null,
+                sort_dir: getSegmentedVal(ws, "#sfSortDirSeg", "desc"),
+                new_sheet_name: ws.querySelector("#sfNewName").value.trim() || `Filtered_${meta.name}`,
+              },
+            });
+            state.workbook = res.workbook;
+            showToast(
+              ar
+                ? `تم استخراج ${res.extracted_rows} سجل في الشيت الجديد «${res.new_sheet_name}»!`
+                : `Extracted ${res.extracted_rows} rows into '${res.new_sheet_name}'!`
+            );
+            openSheetPage(res.new_sheet_name, "data");
+          } catch (err) {
+            showToast(err.message, "error");
+          }
+        });
+        return;
+      }
+
+      // =====================================================
+      // 6) NEW: SPLIT SHEET INTO MULTIPLE SHEETS BY CATEGORY
+      // =====================================================
+      if (toolId === "splitSheet") {
+        ws.innerHTML = `
+          <div class="smart-ws-header">
+            <div class="smart-ws-title-group">
+              <div class="feature-icon emerald" style="margin:0;flex-shrink:0;">${svgIcon("splitSheet", 20)}</div>
+              <div>
+                <h3>${ar ? "توزيع الشيت تلقائياً إلى عدة شيتات" : "Split Sheet Into Multiple Sheets"}</h3>
+                <p>${ar ? "يقسّم شيتاً واحداً إلى شيتات مستقلة تلقائياً (مثلاً شيت لكل مدينة أو فرع أو مندوب) بضغطة زر — بديل ماكرو VBA المعقد." : "Automatically split one master sheet into separate sheets — one per unique category, branch, or status — zero VBA macros."}</p>
+              </div>
+            </div>
+            <span class="excel-equiv-pill">VBA Split Macro</span>
+          </div>
+
+          <div class="smart-ws-body">
+            <div class="smart-step">
+              <div class="smart-step-head">
+                <span class="smart-step-label"><span class="step-num">1</span>${ar ? "اختر عمود التوزيع (التصنيف)" : "Choose Grouping Column"}</span>
+              </div>
+              <div class="form-group">
+                <label>${ar ? "توزيع السجلات حسب قيم العمود:" : "Split rows by unique values in:"}</label>
+                <select id="ssGroupCol" class="input">${srcColsOpts}</select>
+              </div>
+              <div class="live-preview-box">
+                <div class="live-preview-title">${svgIcon("eye", 14)} ${ar ? "معاينة الشيتات التي سيتم إنشاؤها" : "Sheets Preview"}</div>
+                <div id="ssLivePreview" class="live-preview-content"></div>
+              </div>
+            </div>
+
+            <div class="smart-step">
+              <div class="smart-step-head">
+                <span class="smart-step-label"><span class="step-num">2</span>${ar ? "التسمية والحد الأقصى" : "Naming & Limits"}</span>
+              </div>
+              <div class="form-grid-2">
+                <div class="form-group">
+                  <label>${ar ? "بادئة اختيارية لأسماء الشيتات" : "Optional Sheet Name Prefix"}</label>
+                  <input id="ssPrefix" class="input" placeholder="${ar ? "مثال: فرع أو 2026 (اختياري)" : "e.g. Branch or Q1 (optional)"}" />
+                </div>
+                <div class="form-group">
+                  <label>${ar ? "الحد الأقصى لعدد الشيتات المنشأة" : "Maximum Sheets to Create"}</label>
+                  <input id="ssMaxSheets" type="number" min="1" max="40" class="input" value="15" />
+                </div>
+              </div>
+              <label class="toggle-row">
+                <span class="toggle-row-text">
+                  <span class="toggle-row-title">${ar ? "إنشاء شيت مستقل للصفوف الفارغة" : "Include empty values as a separate sheet"}</span>
+                  <span class="toggle-row-sub">${ar ? "تضمين السجلات التي لا تحتوي على قيمة في عمود التوزيع" : "Also generate a sheet for rows with blank values"}</span>
+                </span>
+                <span class="toggle-switch">
+                  <input type="checkbox" id="ssIncludeEmpty" />
+                  <span class="toggle-slider"></span>
+                </span>
+              </label>
+            </div>
+          </div>
+
+          <div class="smart-ws-footer">
+            <span class="smart-ws-footer-note">${svgIcon("check", 15)} ${ar ? "يبقى الشيت الأصلي كما هو وتضاف الشيتات الجديدة للقائمة الجانبية" : "Keeps the original sheet untouched and appends new sheets"}</span>
+            <button type="button" id="runSplitSheetBtn" class="btn btn-primary">
+              ${svgIcon("splitSheet", 16)}
+              <span>${ar ? "توزيع وإنشاء الشيتات الآن" : "Split Into Sheets Now"}</span>
+            </button>
+          </div>
+        `;
+
+        if (meta.recommended_group_col) ws.querySelector("#ssGroupCol").value = meta.recommended_group_col;
+
+        function updateSplitPreview() {
+          const col = ws.querySelector("#ssGroupCol").value;
+          const prefix = ws.querySelector("#ssPrefix").value.trim();
+          const maxN = Math.max(1, Math.min(40, Number(ws.querySelector("#ssMaxSheets").value) || 15));
+          const samples = ((meta.sample_values || {})[col] || []).slice(0, 8);
+          const totalUniq = (meta.unique_counts || {})[col] || samples.length;
+          const willCreate = Math.min(totalUniq, maxN);
+          const box = ws.querySelector("#ssLivePreview");
+          if (!totalUniq) {
+            box.innerHTML = `<span class="muted-text">${ar ? "لا توجد قيم للتوزيع في هذا العمود" : "No unique values found in this column"}</span>`;
+            return;
+          }
+          const tokens = samples
+            .slice(0, willCreate)
+            .map((v) => `<span class="preview-token">${escapeHtml(prefix ? `${prefix}_${v}` : v)}</span>`)
+            .join("");
+          const more = totalUniq > samples.length ? `<span class="muted-text">+${totalUniq - samples.length}</span>` : "";
+          box.innerHTML = `<span class="preview-token accent">${ar ? `سيتم إنشاء ${willCreate} شيت` : `Will create ${willCreate} sheet(s)`}</span>${tokens}${more}`;
+        }
+
+        ws.querySelector("#ssGroupCol").addEventListener("change", updateSplitPreview);
+        ws.querySelector("#ssPrefix").addEventListener("input", updateSplitPreview);
+        ws.querySelector("#ssMaxSheets").addEventListener("input", updateSplitPreview);
+        updateSplitPreview();
+
+        ws.querySelector("#runSplitSheetBtn").addEventListener("click", async () => {
+          try {
+            const res = await api(`/api/sheet/${encodeURIComponent(meta.name)}/smart/split-sheet`, {
+              method: "POST",
+              body: {
+                group_col: ws.querySelector("#ssGroupCol").value,
+                max_sheets: Number(ws.querySelector("#ssMaxSheets").value) || 15,
+                prefix: ws.querySelector("#ssPrefix").value.trim() || null,
+                include_empty: ws.querySelector("#ssIncludeEmpty").checked,
+              },
+            });
+            state.workbook = res.workbook;
+            showToast(
+              ar
+                ? `تم إنشاء ${res.total_created} شيت مستقل بنجاح!`
+                : `Created ${res.total_created} separate sheet(s)!`
+            );
+            if (res.created_sheets && res.created_sheets.length) {
+              openSheetPage(res.created_sheets[0], "data");
+            } else {
+              renderSidebar();
+            }
+          } catch (err) {
+            showToast(err.message, "error");
+          }
+        });
+        return;
+      }
+
+      // =====================================================
+      // 7) NEW: CONDITIONAL RULES BUILDER (Visual Nested IF / IFS)
+      // =====================================================
+      if (toolId === "rules") {
+        ws.innerHTML = `
+          <div class="smart-ws-header">
+            <div class="smart-ws-title-group">
+              <div class="feature-icon rose" style="margin:0;flex-shrink:0;">${svgIcon("rules", 20)}</div>
+              <div>
+                <h3>${ar ? "التصنيف الشرطي الذكي (بديل معادلات IF المتداخلة)" : "Smart Conditional Rules (Visual IF / IFS)"}</h3>
+                <p>${ar ? "أنشئ عمود تصنيف أو أولوية تلقائياً عبر قواعد مرتبة (مثلاً: إذا المبلغ ≥ 5000 → VIP، وإلا إذا ≥ 1000 → مهم، وغير ذلك → عادي)." : "Build ordered IF / IFS rules visually without writing nested Excel formulas — great for tiers, alerts, and priorities."}</p>
+              </div>
+            </div>
+            <span class="excel-equiv-pill">IF / IFS Builder</span>
+          </div>
+
+          <div class="smart-ws-body">
+            <div class="smart-step">
+              <div class="smart-step-head">
+                <span class="smart-step-label"><span class="step-num">1</span>${ar ? "اسم العمود الناتج والقيمة الافتراضية" : "Result Column & Fallback Value"}</span>
+              </div>
+              <div class="form-grid-2">
+                <div class="form-group">
+                  <label>${ar ? "اسم عمود التصنيف الجديد" : "New Tag / Category Column"}</label>
+                  <input id="crColName" class="input" value="${ar ? "التصنيف الذكي" : "Smart Category"}" />
+                </div>
+                <div class="form-group">
+                  <label>${ar ? "القيمة الافتراضية (إذا لم يتحقق أي شرط)" : "Default / Else Value"}</label>
+                  <input id="crDefaultVal" class="input" value="${ar ? "عادي" : "Standard"}" />
+                </div>
+              </div>
+            </div>
+
+            <div class="smart-step">
+              <div class="smart-step-head">
+                <span class="smart-step-label"><span class="step-num">2</span>${ar ? "القواعد الشرطية حسب الأولوية (أول قاعدة مطابقة تُطبّق)" : "Ordered Rules (First Match Wins)"}</span>
+                <button type="button" id="crAddRuleBtn" class="btn btn-secondary btn-sm">
+                  ${svgIcon("plus", 14)}
+                  <span>${ar ? "إضافة قاعدة" : "Add Rule"}</span>
+                </button>
+              </div>
+              <div id="crRulesList" class="rule-list"></div>
+            </div>
+
+            <div class="smart-step">
+              <div class="smart-step-head">
+                <span class="smart-step-label"><span class="step-num">3</span>${ar ? "مكان حفظ النتيجة" : "Output Destination"}</span>
+              </div>
+              <div class="form-grid-2">
+                <div class="form-group">
+                  <label>${ar ? "طريقة الإخراج" : "Output Mode"}</label>
+                  <div id="crModeSeg" class="segmented-control">
+                    <button type="button" class="segmented-btn active" data-val="in_place">${ar ? "إضافة كعمود هنا" : "Add Column Here"}</button>
+                    <button type="button" class="segmented-btn" data-val="new_sheet">${ar ? "شيت جديد" : "New Sheet"}</button>
+                  </div>
+                </div>
+                <div class="form-group hidden" id="crNewNameWrap">
+                  <label>${ar ? "اسم الشيت الجديد" : "New Sheet Name"}</label>
+                  <input id="crNewName" class="input" value="${ar ? `تصنيف_${meta.name}` : `Tagged_${meta.name}`}" />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="smart-ws-footer">
+            <span class="smart-ws-footer-note">${svgIcon("check", 15)} ${ar ? "يدعم التراجع Undo فوراً عند الإضافة داخل نفس الشيت" : "Supports instant Undo when added to the current sheet"}</span>
+            <button type="button" id="runCondRulesBtn" class="btn btn-primary">
+              ${svgIcon("rules", 16)}
+              <span>${ar ? "تطبيق القواعد وتوليد العمود" : "Apply Conditional Rules"}</span>
+            </button>
+          </div>
+        `;
+
+        wireSegmented(ws, "#crModeSeg", (val) => {
+          ws.querySelector("#crNewNameWrap").classList.toggle("hidden", val !== "new_sheet");
+        });
+
+        const crList = ws.querySelector("#crRulesList");
+        const defaultNumCol = meta.recommended_value_col || meta.columns[0];
+
+        function addCondRuleRow(preset = {}) {
+          const idx = crList.children.length + 1;
+          const row = document.createElement("div");
+          row.className = "rule-row-card rule-if-card";
+          row.innerHTML = `
+            <span class="rule-index-badge">${ar ? `ق${idx}` : `R${idx}`}</span>
+            <div class="form-group">
+              <label>${ar ? "إذا كان العمود" : "If Column"}</label>
+              <select class="input cr-col">${srcColsOpts}</select>
+            </div>
+            <div class="form-group">
+              <label>${ar ? "الشرط" : "Condition"}</label>
+              <select class="input cr-op">${filterOpOptionsHtml()}</select>
+            </div>
+            <div class="form-group">
+              <label>${ar ? "القيمة" : "Value"}</label>
+              <div style="display:flex;gap:5px;">
+                <input class="input cr-val" placeholder="${ar ? "مثال: 5000" : "e.g. 5000"}" />
+                <input class="input cr-val2 hidden" placeholder="${ar ? "إلى" : "To"}" />
+              </div>
+              <div class="sample-chips cr-samples"></div>
+            </div>
+            <div class="form-group">
+              <label>${ar ? "النتيجة (التسمية)" : "Then Assign"}</label>
+              <input class="input cr-label" placeholder="${ar ? "مثال: VIP" : "e.g. VIP"}" />
+            </div>
+            <button type="button" class="icon-btn danger cr-del" title="${ar ? "حذف" : "Remove"}" style="height:40px;width:40px;">
+              ${svgIcon("trash", 15)}
+            </button>
+          `;
+          const colSel = row.querySelector(".cr-col");
+          const opSel = row.querySelector(".cr-op");
+          const valInp = row.querySelector(".cr-val");
+          const val2Inp = row.querySelector(".cr-val2");
+          const labelInp = row.querySelector(".cr-label");
+          const samplesBox = row.querySelector(".cr-samples");
+
+          if (preset.column) colSel.value = preset.column;
+          if (preset.op) opSel.value = preset.op;
+          if (preset.value !== undefined) valInp.value = preset.value;
+          if (preset.label !== undefined) labelInp.value = preset.label;
+
+          function syncSamples() {
+            samplesBox.innerHTML = sampleChipsHtml(meta, colSel.value, true);
+            samplesBox.querySelectorAll("[data-pick-val]").forEach((ch) => {
+              ch.addEventListener("click", () => (valInp.value = ch.dataset.pickVal));
+            });
+          }
+          colSel.addEventListener("change", syncSamples);
+          opSel.addEventListener("change", () => {
+            const hide = opSel.value === "empty" || opSel.value === "not_empty";
+            valInp.classList.toggle("hidden", hide);
+            samplesBox.classList.toggle("hidden", hide);
+            val2Inp.classList.toggle("hidden", opSel.value !== "between");
+          });
+          row.querySelector(".cr-del").addEventListener("click", () => {
+            if (crList.children.length <= 1) return;
+            row.remove();
+            Array.from(crList.children).forEach((el, i) => {
+              const b = el.querySelector(".rule-index-badge");
+              if (b) b.textContent = ar ? `ق${i + 1}` : `R${i + 1}`;
+            });
+          });
+          syncSamples();
+          crList.appendChild(row);
+        }
+
+        addCondRuleRow({
+          column: defaultNumCol,
+          op: meta.numeric_columns.includes(defaultNumCol) ? "gte" : "equals",
+          value: meta.numeric_columns.includes(defaultNumCol) ? "5000" : "",
+          label: ar ? "مرتفع / VIP" : "High / VIP",
+        });
+        ws.querySelector("#crAddRuleBtn").addEventListener("click", () => addCondRuleRow({ column: defaultNumCol }));
+
+        ws.querySelector("#runCondRulesBtn").addEventListener("click", async () => {
+          const rules = Array.from(crList.querySelectorAll(".rule-row-card")).map((r) => ({
+            column: r.querySelector(".cr-col").value,
+            op: r.querySelector(".cr-op").value,
+            value: r.querySelector(".cr-val").value,
+            value2: r.querySelector(".cr-val2").value,
+            label: r.querySelector(".cr-label").value.trim(),
+          }));
+          if (!rules.some((r) => r.label)) {
+            return showToast(ar ? "أدخل تسمية النتيجة لقاعدة واحدة على الأقل" : "Enter a result label for at least one rule", "warn");
+          }
+          const mode = getSegmentedVal(ws, "#crModeSeg", "in_place");
+          try {
+            const res = await api(`/api/sheet/${encodeURIComponent(meta.name)}/smart/conditional-rules`, {
+              method: "POST",
+              body: {
+                result_col_name: ws.querySelector("#crColName").value.trim() || (ar ? "التصنيف الذكي" : "Smart Category"),
+                rules,
+                default_value: ws.querySelector("#crDefaultVal").value,
+                mode,
+                new_sheet_name: mode === "new_sheet" ? ws.querySelector("#crNewName").value.trim() || null : null,
+              },
+            });
+            state.workbook = res.workbook;
+            showToast(
+              ar
+                ? `تم إنشاء «${res.result_column}» — طابقت القواعد ${res.matched_rows} سجل!`
+                : `Created '${res.result_column}' — ${res.matched_rows} row(s) matched rules!`
+            );
+            openSheetPage(res.target_sheet_name, "data");
+          } catch (err) {
+            showToast(err.message, "error");
+          }
+        });
+        return;
+      }
+
+      // =====================================================
+      // 8) SPLIT / COMBINE COLUMNS (With Live Row-1 Preview)
+      // =====================================================
+      if (toolId === "transform") {
+        const colChecks = meta.columns
+          .map(
+            (c, i) => `
+            <label class="check-pill">
+              <input type="checkbox" class="tr-comb-chk" value="${escapeHtml(c)}" ${i < 2 ? "checked" : ""} />
+              <span>${escapeHtml(c)}</span>
+            </label>`
+          )
+          .join("");
+
+        ws.innerHTML = `
+          <div class="smart-ws-header">
+            <div class="smart-ws-title-group">
+              <div class="feature-icon purple" style="margin:0;flex-shrink:0;">${svgIcon("columns", 20)}</div>
+              <div>
+                <h3>${ar ? "تقسيم عمود أو دمج عدة أعمدة" : "Split or Combine Columns"}</h3>
+                <p>${ar ? "فكّك عموداً نصياً إلى عدة أعمدة حسب فاصل محدد (Text to Columns) أو ادمج عمودين فأكثر مع معاينة فورية للنتيجة." : "Split one column into multiple columns by delimiter or combine multiple columns with an instant live preview."}</p>
+              </div>
+            </div>
+            <span class="excel-equiv-pill">TEXTSPLIT / CONCAT</span>
+          </div>
+
+          <div class="smart-ws-body">
+            <div id="trModeSeg" class="segmented-control">
+              <button type="button" class="segmented-btn active" data-val="split">${ar ? "تقسيم عمود (Split)" : "Split Column"}</button>
+              <button type="button" class="segmented-btn" data-val="combine">${ar ? "دمج أعمدة (Combine)" : "Combine Columns"}</button>
+            </div>
+
+            <!-- Split Panel -->
+            <div id="trSplitPane" class="smart-step">
+              <div class="smart-step-head">
+                <span class="smart-step-label"><span class="step-num">1</span>${ar ? "إعدادات تقسيم العمود" : "Split Settings"}</span>
+              </div>
+              <div class="form-grid-2">
+                <div class="form-group">
+                  <label>${ar ? "العمود المراد تقسيمه" : "Column to Split"}</label>
+                  <select id="trSplitCol" class="input">${srcColsOpts}</select>
+                </div>
+                <div class="form-group">
+                  <label>${ar ? "الفاصل (Delimiter)" : "Delimiter"}</label>
+                  <input id="trSplitDelim" class="input" value="-" placeholder="${ar ? "مثل - أو مسافة أو ," : "e.g. - or space or ,"}" />
+                  <div class="sample-chips">
+                    <button type="button" class="sample-chip tr-delim-chip" data-d="-">-</button>
+                    <button type="button" class="sample-chip tr-delim-chip" data-d=" ">${ar ? "مسافة" : "Space"}</button>
+                    <button type="button" class="sample-chip tr-delim-chip" data-d=",">,</button>
+                    <button type="button" class="sample-chip tr-delim-chip" data-d="/">/</button>
+                  </div>
+                </div>
+              </div>
+              <div class="live-preview-box">
+                <div class="live-preview-title">${svgIcon("eye", 14)} ${ar ? "معاينة حية للصف الأول" : "Live Row-1 Preview"}</div>
+                <div id="trSplitPreview" class="live-preview-content"></div>
+              </div>
+            </div>
+
+            <!-- Combine Panel -->
+            <div id="trCombinePane" class="smart-step hidden">
+              <div class="smart-step-head">
+                <span class="smart-step-label"><span class="step-num">1</span>${ar ? "اختر الأعمدة والفاصل للدمج" : "Select Columns & Separator"}</span>
+              </div>
+              <div class="check-pills-grid">${colChecks}</div>
+              <div class="form-grid-2">
+                <div class="form-group">
+                  <label>${ar ? "الفاصل بين القيم" : "Separator"}</label>
+                  <input id="trCombSep" class="input" value=" — " />
+                </div>
+                <div class="form-group">
+                  <label>${ar ? "اسم العمود المدمج الجديد" : "New Combined Column Name"}</label>
+                  <input id="trCombName" class="input" placeholder="${ar ? "اختياري (يُسمّى تلقائياً)" : "Optional (auto-named)"}" />
+                </div>
+              </div>
+              <div class="live-preview-box">
+                <div class="live-preview-title">${svgIcon("eye", 14)} ${ar ? "معاينة حية للصف الأول" : "Live Row-1 Preview"}</div>
+                <div id="trCombPreview" class="live-preview-content"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="smart-ws-footer">
+            <span class="smart-ws-footer-note">${svgIcon("check", 15)} ${ar ? "يضيف الأعمدة الجديدة بدون حذف الأعمدة الأصلية ويدعم التراجع" : "Keeps original columns intact and supports Undo"}</span>
+            <button type="button" id="runTransformBtn" class="btn btn-primary">
+              ${svgIcon("columns", 16)}
+              <span id="runTransformBtnLabel">${ar ? "تقسيم العمود الآن" : "Split Column Now"}</span>
+            </button>
+          </div>
+        `;
+
+        const sampleRow = meta.sample_row || {};
+
+        function updateSplitPreview() {
+          const col = ws.querySelector("#trSplitCol").value;
+          const delim = ws.querySelector("#trSplitDelim").value || " ";
+          const raw = String(sampleRow[col] ?? "");
+          const box = ws.querySelector("#trSplitPreview");
+          if (!raw) {
+            box.innerHTML = `<span class="muted-text">${ar ? "الصف الأول فارغ في هذا العمود" : "Row 1 is empty in this column"}</span>`;
+            return;
+          }
+          const parts = raw.split(delim).slice(0, 6);
+          box.innerHTML =
+            `<span class="preview-token">${escapeHtml(raw)}</span><span class="muted-text">→</span>` +
+            parts.map((p, i) => `<span class="preview-token accent">(${i + 1}) ${escapeHtml(p.trim() || "—")}</span>`).join("");
+        }
+
+        function updateCombinePreview() {
+          const cols = Array.from(ws.querySelectorAll(".tr-comb-chk:checked")).map((c) => c.value);
+          const sep = ws.querySelector("#trCombSep").value;
+          const box = ws.querySelector("#trCombPreview");
+          if (cols.length < 2) {
+            box.innerHTML = `<span class="muted-text">${ar ? "اختر عمودين على الأقل" : "Select at least 2 columns"}</span>`;
+            return;
+          }
+          const combined = cols.map((c) => String(sampleRow[c] ?? "").trim()).filter(Boolean).join(sep);
+          box.innerHTML = `<span class="preview-token accent">${escapeHtml(combined || "—")}</span>`;
+        }
+
+        wireSegmented(ws, "#trModeSeg", (val) => {
+          ws.querySelector("#trSplitPane").classList.toggle("hidden", val !== "split");
+          ws.querySelector("#trCombinePane").classList.toggle("hidden", val !== "combine");
+          ws.querySelector("#runTransformBtnLabel").textContent =
+            val === "split"
+              ? ar ? "تقسيم العمود الآن" : "Split Column Now"
+              : ar ? "دمج الأعمدة المختارة" : "Combine Selected Columns";
+        });
+
+        ws.querySelector("#trSplitCol").addEventListener("change", updateSplitPreview);
+        ws.querySelector("#trSplitDelim").addEventListener("input", updateSplitPreview);
+        ws.querySelectorAll(".tr-delim-chip").forEach((ch) => {
+          ch.addEventListener("click", () => {
+            ws.querySelector("#trSplitDelim").value = ch.dataset.d;
+            updateSplitPreview();
+          });
+        });
+        ws.querySelectorAll(".tr-comb-chk").forEach((c) => c.addEventListener("change", updateCombinePreview));
+        ws.querySelector("#trCombSep").addEventListener("input", updateCombinePreview);
+        updateSplitPreview();
+        updateCombinePreview();
+
+        ws.querySelector("#runTransformBtn").addEventListener("click", async () => {
+          const mode = getSegmentedVal(ws, "#trModeSeg", "split");
+          try {
+            if (mode === "split") {
               const res = await api(`/api/sheet/${encodeURIComponent(meta.name)}/smart/transform`, {
                 method: "POST",
-                body: { action: "split", column: body.querySelector("#spCol").value, delimiter: body.querySelector("#spDelim").value },
+                body: {
+                  action: "split",
+                  column: ws.querySelector("#trSplitCol").value,
+                  delimiter: ws.querySelector("#trSplitDelim").value,
+                },
               });
               state.workbook = res.workbook;
-              close();
               showToast(ar ? `تم إنشاء الأعمدة: ${res.added_columns.join("، ")}` : `Created: ${res.added_columns.join(", ")}`);
               openSheetPage(meta.name, "data");
-            } catch (err) {
-              showToast(err.message, "error");
-            }
-          });
-          body.querySelector("#runCombineBtn").addEventListener("click", async () => {
-            const cols = Array.from(body.querySelectorAll(".comb-col-chk:checked")).map((c) => c.value);
-            try {
+            } else {
+              const cols = Array.from(ws.querySelectorAll(".tr-comb-chk:checked")).map((c) => c.value);
+              if (cols.length < 2) {
+                return showToast(ar ? "اختر عمودين على الأقل للدمج" : "Select at least 2 columns", "warn");
+              }
               const res = await api(`/api/sheet/${encodeURIComponent(meta.name)}/smart/transform`, {
                 method: "POST",
                 body: {
                   action: "combine",
                   columns: cols,
-                  separator: body.querySelector("#cbSep").value,
-                  new_column_name: body.querySelector("#cbName").value.trim() || null,
+                  separator: ws.querySelector("#trCombSep").value,
+                  new_column_name: ws.querySelector("#trCombName").value.trim() || null,
                 },
               });
               state.workbook = res.workbook;
-              close();
               showToast(ar ? `تم إنشاء العمود «${res.added_columns[0]}»` : `Created '${res.added_columns[0]}'`);
               openSheetPage(meta.name, "data");
-            } catch (err) {
-              showToast(err.message, "error");
             }
-          });
-        },
-        footerButtons: [{ label: t("close"), variant: "btn-ghost", onClick: (c) => c() }],
-      });
-    });
+          } catch (err) {
+            showToast(err.message, "error");
+          }
+        });
+        return;
+      }
+
+      // =====================================================
+      // 9) QUICK 1-CLICK DEMO WORKFLOWS (Clean Dedicated View)
+      // =====================================================
+      if (toolId === "recipes" && recipesHtml) {
+        ws.innerHTML = `
+          <div class="smart-ws-body" id="smartTabRecipes">
+            ${recipesHtml}
+          </div>
+        `;
+        bindRecipeButtons(ws.querySelector("#smartTabRecipes"));
+      }
+    }
+
+    mountActiveSmartTool();
   }
 
   // --- Microsoft Graph Account Modal (for private OneDrive / SharePoint links) ---
@@ -2809,6 +3987,7 @@
     function wireDropdown(btnId, menuId) {
       const btn = $(btnId);
       const menu = $(menuId);
+      if (!btn || !menu) return;
       btn.addEventListener("click", (e) => {
         e.stopPropagation();
         document.querySelectorAll(".dropdown-menu").forEach((m) => {
@@ -2819,6 +3998,7 @@
     }
     wireDropdown("exportMenuBtn", "exportDropdown");
     wireDropdown("sheetManageBtn", "sheetManageDropdown");
+    wireDropdown("tableToolsMenuBtn", "tableToolsDropdown");
     document.addEventListener("click", () => {
       document.querySelectorAll(".dropdown-menu").forEach((m) => m.classList.add("hidden"));
     });
@@ -2940,12 +4120,19 @@
               <div class="guide-step-card">
                 <span class="guide-step-num">2</span>
                 <div>
-                  <h4>قراءة رابط Microsoft Excel من OneDrive أو SharePoint</h4>
-                  <p>افتح ملفك في Excel Online أو OneDrive ← اضغط زر <strong>مشاركة (Share)</strong> ← اجعل الصلاحية <strong>Anyone with the link (أي شخص لديه الرابط)</strong> ← انسخ الرابط والصقه في الشريط العلوي.</p>
+                  <h4>استوديو «الربط والأدوات الذكية» (8 أدوات تغنيك عن معادلات وماكرو إكسل)</h4>
+                  <p>من تبويب <strong>الربط والأدوات الذكية</strong> اختر الأداة التي تحتاجها من القائمة الجانبية لتظهر بخطوات مرتبة مع قيم مقترحة قابلة للنقر: <strong>الربط الذكي (XLOOKUP)</strong>، <strong>مطابقة شيتين مع هامش السماح (Tolerance)</strong>، <strong>الملخص الشرطي (SUMIFS)</strong>، <strong>دمج عدة شيتات عمودياً (Append)</strong>، <strong>الاستخراج المفلتر متعدد الشروط</strong>، <strong>توزيع الشيت لعدة شيتات حسب عمود</strong>، <strong>التصنيف الشرطي (IF/IFS)</strong>، و<strong>تقسيم/دمج الأعمدة مع معاينة فورية</strong>.</p>
                 </div>
               </div>
               <div class="guide-step-card">
                 <span class="guide-step-num">3</span>
+                <div>
+                  <h4>قراءة رابط Microsoft Excel من OneDrive أو SharePoint</h4>
+                  <p>افتح ملفك في Excel Online أو OneDrive ← اضغط زر <strong>مشاركة (Share)</strong> ← اجعل الصلاحية <strong>Anyone with the link (أي شخص لديه الرابط)</strong> ← انسخ الرابط والصقه في شريط الرابط.</p>
+                </div>
+              </div>
+              <div class="guide-step-card">
+                <span class="guide-step-num">4</span>
                 <div>
                   <h4>تشغيله داخل برنامج Microsoft Excel نفسه (بدون بايثون ولا كود!)</h4>
                   <p>حمّل ملف الإضافة الجاهز بالزر أدناه، ثم من داخل برنامج Excel اذهب إلى <strong>Insert / Home → Add-ins → My Add-ins → Upload My Add-in</strong> واختر الملف المحمّل لتفتح اللوحة الجانبية داخل إكسل فوراً!</p>
@@ -2969,12 +4156,19 @@
               <div class="guide-step-card">
                 <span class="guide-step-num">2</span>
                 <div>
-                  <h4>Paste a OneDrive or SharePoint Excel Link</h4>
-                  <p>In Excel Online / OneDrive, click <strong>Share</strong> → choose <strong>Anyone with the link</strong> → copy the link and paste it into the top bar.</p>
+                  <h4>Focused Smart Tools Studio (8 Zero-Formula Excel Power Tools)</h4>
+                  <p>Open the <strong>Smart Lookup &amp; Tools</strong> tab and pick any tool from the side rail for a clean step-by-step workspace with quick-pick sample chips: <strong>Smart Lookup (XLOOKUP)</strong>, <strong>Sheet Reconciliation with Tolerance</strong>, <strong>Conditional Rollup (SUMIFS)</strong>, <strong>Append / Stack Sheets</strong>, <strong>Multi-Rule Filter Extract</strong>, <strong>Split Sheet by Category</strong>, <strong>Visual IF / IFS Conditional Rules</strong>, and <strong>Split / Combine Columns with live preview</strong>.</p>
                 </div>
               </div>
               <div class="guide-step-card">
                 <span class="guide-step-num">3</span>
+                <div>
+                  <h4>Paste a OneDrive or SharePoint Excel Link</h4>
+                  <p>In Excel Online / OneDrive, click <strong>Share</strong> → choose <strong>Anyone with the link</strong> → copy the link and paste it into the URL bar.</p>
+                </div>
+              </div>
+              <div class="guide-step-card">
+                <span class="guide-step-num">4</span>
                 <div>
                   <h4>Run Directly Inside Microsoft Excel (Zero Install!)</h4>
                   <p>Download the ready manifest below, then inside Excel click <strong>Home / Insert → Add-ins → My Add-ins → Upload My Add-in</strong> and pick the file!</p>

@@ -139,6 +139,25 @@ window.BrowserWorkbookEngine = (function () {
       const u = new Set(sheet.rows.map((r) => String(r.values[col] ?? "").trim()).filter(Boolean)).size;
       if (u >= 2 && u <= Math.min(15, Math.max(2, sheet.rows.length - 1))) { recGroup = col; break; }
     }
+    const sampleValues = {};
+    const uniqueCounts = {};
+    for (const col of sheet.columns) {
+      const seen = [];
+      const seenSet = new Set();
+      for (const r of sheet.rows) {
+        const raw = r.values[col];
+        if (raw === "" || raw === null || raw === undefined) continue;
+        const sval = String(raw).trim();
+        if (!sval) continue;
+        if (!seenSet.has(sval)) {
+          seenSet.add(sval);
+          if (seen.length < 12) seen.push(sval);
+        }
+      }
+      sampleValues[col] = seen;
+      uniqueCounts[col] = seenSet.size;
+    }
+    const sampleRow = sheet.rows.length ? { ...sheet.rows[0].values } : {};
     return {
       name: sheet.name,
       row_count: sheet.rows.length,
@@ -148,6 +167,9 @@ window.BrowserWorkbookEngine = (function () {
       numeric_columns: numCols,
       recommended_group_col: recGroup,
       recommended_value_col: numCols.length ? numCols[numCols.length - 1] : null,
+      sample_values: sampleValues,
+      unique_counts: uniqueCounts,
+      sample_row: sampleRow,
       can_undo: sheet.undo.length > 0,
       can_redo: sheet.redo.length > 0,
     };
@@ -573,10 +595,11 @@ window.BrowserWorkbookEngine = (function () {
           let same = true;
           if (hasVals) {
             const na = toNum(va), nb = toNum(vb);
+            const eps = Math.max(Number(body.tolerance || 0) || 0, 1e-9);
             if (na !== null && nb !== null) {
               const d = Number((na - nb).toFixed(4));
-              same = Math.abs(d) < 1e-9;
-              diffVal = same ? 0 : d;
+              same = Math.abs(d) <= eps;
+              diffVal = Math.abs(d) < 1e-9 ? 0 : d;
             } else {
               same = String(va).trim().toLowerCase() === String(vb).trim().toLowerCase();
               diffVal = same ? "" : `${va} ≠ ${vb}`;
@@ -611,6 +634,58 @@ window.BrowserWorkbookEngine = (function () {
         only_in_a,
         only_in_b,
         total_compared: exact_matches + mismatches + only_in_a + only_in_b,
+        workbook: overview(),
+      };
+    }
+
+    if (path === "/api/smart/append-sheets" && method === "POST") {
+      const selected = (body.sheet_names || []).map((n) => store.sheets.get(n)).filter(Boolean);
+      if (selected.length < 2) throw new Error("Select at least 2 sheets to append/stack.");
+      const useAr = selected.some((s) => /[\u0600-\u06FF]/.test(s.name));
+      const includeSource = body.include_source_col !== false;
+      let srcCol = (body.source_col_name || (useAr ? "مصدر الشيت" : "Source Sheet")).trim();
+      let mergedCols = [];
+      if ((body.align_mode || "union").toLowerCase() === "intersection") {
+        let shared = new Set(selected[0].columns);
+        for (const s of selected.slice(1)) {
+          const sSet = new Set(s.columns);
+          shared = new Set([...shared].filter((c) => sSet.has(c)));
+        }
+        mergedCols = selected[0].columns.filter((c) => shared.has(c));
+        if (!mergedCols.length) throw new Error("Selected sheets have no common columns in intersection mode.");
+      } else {
+        const seen = new Set();
+        for (const s of selected) {
+          for (const c of s.columns) {
+            if (!seen.has(c)) { seen.add(c); mergedCols.push(c); }
+          }
+        }
+      }
+      let finalCols = [...mergedCols];
+      if (includeSource) {
+        let cand = srcCol, idx = 2;
+        while (finalCols.includes(cand)) cand = `${srcCol} (${idx++})`;
+        srcCol = cand;
+        finalCols = [srcCol, ...finalCols];
+      }
+      const outRows = [];
+      let nextId = 1;
+      for (const s of selected) {
+        for (const r of s.rows) {
+          const vals = {};
+          mergedCols.forEach((c) => (vals[c] = r.values[c] ?? ""));
+          if (includeSource) vals[srcCol] = s.name;
+          outRows.push({ _id: nextId++, values: vals });
+        }
+      }
+      const createdName = uniqueSheetName(body.new_sheet_name || (useAr ? "دمج_الشيتات" : "Appended_Sheets"));
+      store.sheets.set(createdName, { name: createdName, columns: finalCols, rows: outRows, nextId, undo: [], redo: [] });
+      store.dirty = true;
+      return {
+        new_sheet_name: createdName,
+        total_rows: outRows.length,
+        merged_sheets_count: selected.length,
+        columns_count: finalCols.length,
         workbook: overview(),
       };
     }
@@ -857,10 +932,11 @@ window.BrowserWorkbookEngine = (function () {
         const colsToPull = (body.pull_columns || []).filter((c) => tgt.columns.includes(c));
         if (!colsToPull.length) throw new Error("Select at least one column to pull");
 
+        const useLast = (body.match_strategy || "first").toLowerCase() === "last";
         const lmap = new Map();
         tgt.rows.forEach((r) => {
           const k = normKey(r.values[body.target_key]);
-          if (k && !lmap.has(k)) lmap.set(k, r.values);
+          if (k && (useLast || !lmap.has(k))) lmap.set(k, r.values);
         });
         const fallback = coerce(body.not_found_value ?? "");
         const existing = new Set(sh.columns);
@@ -998,6 +1074,84 @@ window.BrowserWorkbookEngine = (function () {
           store.dirty = true;
           return { added_columns: [outName], workbook: overview() };
         }
+      }
+
+      if (sub === "smart/split-sheet") {
+        const groupCol = body.group_col;
+        if (!groupCol || !sh.columns.includes(groupCol)) throw new Error("Select a valid column to split by.");
+        const useAr = /[\u0600-\u06FF]/.test(sh.name + groupCol);
+        const limit = Math.max(1, Math.min(Number(body.max_sheets || 20) || 20, 40));
+        const includeEmpty = Boolean(body.include_empty);
+        const emptyLabel = useAr ? "فارغ" : "Empty";
+        const groups = new Map();
+        const order = [];
+        for (const r of sh.rows) {
+          const raw = r.values[groupCol];
+          let key = raw !== null && raw !== undefined && raw !== "" ? String(raw).trim() : "";
+          if (!key) {
+            if (!includeEmpty) continue;
+            key = emptyLabel;
+          }
+          if (!groups.has(key)) { groups.set(key, []); order.push(key); }
+          groups.get(key).push(r);
+        }
+        if (!order.length) throw new Error("No non-empty groups found in the selected column.");
+        const prefix = (body.prefix || "").trim();
+        const created = [];
+        for (const key of order.slice(0, limit)) {
+          const base = prefix ? `${prefix}_${key}` : key;
+          const sName = uniqueSheetName(base);
+          const rowsCopy = groups.get(key).map((r, idx) => ({ _id: idx + 1, values: { ...r.values } }));
+          store.sheets.set(sName, { name: sName, columns: [...sh.columns], rows: rowsCopy, nextId: rowsCopy.length + 1, undo: [], redo: [] });
+          created.push(sName);
+        }
+        store.dirty = true;
+        return {
+          created_sheets: created,
+          total_created: created.length,
+          skipped_groups: Math.max(0, order.length - limit),
+          workbook: overview(),
+        };
+      }
+
+      if (sub === "smart/conditional-rules") {
+        const validRules = (body.rules || []).filter((r) => r && sh.columns.includes(r.column) && String(r.label ?? "").trim() !== "");
+        if (!validRules.length) throw new Error("Define at least one valid rule with a column and output label.");
+        const useAr = /[\u0600-\u06FF]/.test(sh.name);
+        const baseCol = (body.result_col_name || (useAr ? "التصنيف الذكي" : "Smart Category")).trim();
+        let outCol = baseCol, ci = 2;
+        while (sh.columns.includes(outCol)) outCol = `${baseCol} (${ci++})`;
+        const fallback = coerce(body.default_value ?? "");
+        let matched = 0, fallbacks = 0;
+        const evalRow = (vals) => {
+          for (const rule of validRules) {
+            if (matchSingleFilter(vals[rule.column], rule)) {
+              matched += 1;
+              return coerce(rule.label);
+            }
+          }
+          fallbacks += 1;
+          return fallback;
+        };
+        let targetName = sh.name;
+        if (body.mode === "new_sheet") {
+          targetName = uniqueSheetName(body.new_sheet_name || (useAr ? `تصنيف_${sh.name}` : `Tagged_${sh.name}`));
+          const newCols = [...sh.columns, outCol];
+          const newRows = sh.rows.map((r, idx) => ({ _id: idx + 1, values: { ...r.values, [outCol]: evalRow(r.values) } }));
+          store.sheets.set(targetName, { name: targetName, columns: newCols, rows: newRows, nextId: newRows.length + 1, undo: [], redo: [] });
+        } else {
+          pushUndo(sh);
+          sh.columns.push(outCol);
+          sh.rows.forEach((r) => (r.values[outCol] = evalRow(r.values)));
+        }
+        store.dirty = true;
+        return {
+          target_sheet_name: targetName,
+          result_column: outCol,
+          matched_rows: matched,
+          fallback_rows: fallbacks,
+          workbook: overview(),
+        };
       }
     }
 

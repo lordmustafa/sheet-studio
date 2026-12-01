@@ -262,6 +262,25 @@ class SheetData:
                     recommended_group = col
                     break
         recommended_value = numeric_cols[-1] if numeric_cols else None
+        sample_values: dict[str, list[str]] = {}
+        unique_counts: dict[str, int] = {}
+        for col in self.columns:
+            seen: list[str] = []
+            seen_set: set[str] = set()
+            for r in self.rows:
+                raw = r["values"].get(col)
+                if raw in ("", None):
+                    continue
+                sval = str(raw).strip()
+                if not sval:
+                    continue
+                if sval not in seen_set:
+                    seen_set.add(sval)
+                    if len(seen) < 12:
+                        seen.append(sval)
+            sample_values[col] = seen
+            unique_counts[col] = len(seen_set)
+        sample_row = copy.deepcopy(self.rows[0]["values"]) if self.rows else {}
         return {
             "name": self.name,
             "row_count": len(self.rows),
@@ -271,6 +290,9 @@ class SheetData:
             "numeric_columns": numeric_cols,
             "recommended_group_col": recommended_group,
             "recommended_value_col": recommended_value,
+            "sample_values": sample_values,
+            "unique_counts": unique_counts,
+            "sample_row": sample_row,
             "can_undo": len(self.undo_stack) > 0,
             "can_redo": len(self.redo_stack) > 0,
         }
@@ -1205,6 +1227,7 @@ class WorkbookStore:
         not_found_value: Any = "",
         mode: str = "new_sheet",
         new_sheet_name: Optional[str] = None,
+        match_strategy: str = "first",
     ) -> dict[str, Any]:
         with self._lock:
             src = self._get_sheet(source_sheet)
@@ -1217,11 +1240,12 @@ class WorkbookStore:
             if not cols_to_pull:
                 raise ValueError("Select at least one column to pull from the lookup sheet.")
 
-            # Build normalized lookup index (first match wins, like XLOOKUP/VLOOKUP)
+            # Build normalized lookup index (first or last match, like XLOOKUP search mode)
+            use_last = (match_strategy or "first").lower() == "last"
             lookup_map: dict[str, dict[str, Any]] = {}
             for r in tgt.rows:
                 k = self._norm_key(r["values"].get(target_key))
-                if k and k not in lookup_map:
+                if k and (use_last or k not in lookup_map):
                     lookup_map[k] = r["values"]
 
             fallback = _coerce_input_value(not_found_value)
@@ -1340,6 +1364,7 @@ class WorkbookStore:
         val_b: Optional[str] = None,
         only_differences: bool = False,
         new_sheet_name: Optional[str] = None,
+        tolerance: float = 0.0,
     ) -> dict[str, Any]:
         with self._lock:
             sa = self._get_sheet(sheet_a)
@@ -1403,10 +1428,11 @@ class WorkbookStore:
                 if in_a and in_b:
                     if has_vals:
                         na, nb = _to_number(va), _to_number(vb)
+                        eps = max(float(tolerance or 0.0), 1e-9)
                         if na is not None and nb is not None:
                             d = round(na - nb, 4)
+                            is_same = abs(d) <= eps
                             diff_val = 0 if abs(d) < 1e-9 else d
-                            is_same = abs(d) < 1e-9
                         else:
                             is_same = str(va).strip().lower() == str(vb).strip().lower()
                             diff_val = "" if is_same else f"{va} ≠ {vb}"
@@ -1613,6 +1639,212 @@ class WorkbookStore:
                 return {"added_columns": [out_name], "workbook": self.get_workbook_overview()}
 
             raise ValueError(f"Unsupported column transform action: {action}")
+
+    def append_sheets(
+        self,
+        sheet_names: list[str],
+        include_source_col: bool = True,
+        source_col_name: Optional[str] = None,
+        align_mode: str = "union",
+        new_sheet_name: Optional[str] = None,
+    ) -> dict[str, Any]:
+        """Vertically stack multiple sheets into one unified master sheet (Power Query Append)."""
+        with self._lock:
+            selected = [self._get_sheet(name) for name in sheet_names if name in self.sheets]
+            if len(selected) < 2:
+                raise ValueError("Select at least 2 sheets to append/stack.")
+
+            use_ar = any(_has_arabic(s.name) for s in selected)
+            src_col = (source_col_name or ("مصدر الشيت" if use_ar else "Source Sheet")).strip()
+
+            if (align_mode or "union").lower() == "intersection":
+                shared = set(selected[0].columns)
+                for s in selected[1:]:
+                    shared &= set(s.columns)
+                merged_cols = [c for c in selected[0].columns if c in shared]
+                if not merged_cols:
+                    raise ValueError("Selected sheets have no common columns in intersection mode.")
+            else:
+                merged_cols = []
+                seen_cols: set[str] = set()
+                for s in selected:
+                    for c in s.columns:
+                        if c not in seen_cols:
+                            seen_cols.add(c)
+                            merged_cols.append(c)
+
+            final_cols = list(merged_cols)
+            if include_source_col:
+                cand_src = src_col
+                idx = 2
+                while cand_src in final_cols:
+                    cand_src = f"{src_col} ({idx})"
+                    idx += 1
+                src_col = cand_src
+                final_cols = [src_col] + final_cols
+
+            out_rows: list[dict[str, Any]] = []
+            next_id = 1
+            for s in selected:
+                for row in s.rows:
+                    vals = {c: copy.deepcopy(row["values"].get(c, "")) for c in merged_cols}
+                    if include_source_col:
+                        vals[src_col] = s.name
+                    out_rows.append({"_id": next_id, "values": vals})
+                    next_id += 1
+
+            default_name = "دمج_الشيتات" if use_ar else "Appended_Sheets"
+            created_name = self._unique_sheet_name(new_sheet_name or default_name)
+            self.sheets[created_name] = SheetData(
+                name=created_name,
+                columns=final_cols,
+                rows=out_rows,
+                next_id=next_id,
+            )
+            self.dirty = True
+            return {
+                "new_sheet_name": created_name,
+                "total_rows": len(out_rows),
+                "merged_sheets_count": len(selected),
+                "columns_count": len(final_cols),
+                "workbook": self.get_workbook_overview(),
+            }
+
+    def split_sheet_by_column(
+        self,
+        sheet_name: str,
+        group_col: str,
+        max_sheets: int = 20,
+        prefix: Optional[str] = None,
+        include_empty: bool = False,
+    ) -> dict[str, Any]:
+        """Split a master sheet into separate sheets — one per unique value in group_col."""
+        with self._lock:
+            src = self._get_sheet(sheet_name)
+            if group_col not in src.columns:
+                raise KeyError(f"Column '{group_col}' not found in '{sheet_name}'.")
+
+            use_ar = _has_arabic(src.name) or _has_arabic(group_col)
+            limit = max(1, min(int(max_sheets or 20), 40))
+
+            groups: dict[str, list[dict[str, Any]]] = {}
+            group_order: list[str] = []
+            empty_label = "فارغ" if use_ar else "Empty"
+
+            for row in src.rows:
+                raw = row["values"].get(group_col)
+                key_str = str(raw).strip() if raw not in ("", None) else ""
+                if not key_str:
+                    if not include_empty:
+                        continue
+                    key_str = empty_label
+                if key_str not in groups:
+                    groups[key_str] = []
+                    group_order.append(key_str)
+                groups[key_str].append(row)
+
+            if not group_order:
+                raise ValueError("No non-empty groups found in the selected column.")
+
+            clean_prefix = (prefix or "").strip()
+            created_names: list[str] = []
+            for key_str in group_order[:limit]:
+                base = f"{clean_prefix}_{key_str}" if clean_prefix else key_str
+                s_name = self._unique_sheet_name(base)
+                rows_copy = [
+                    {"_id": idx, "values": copy.deepcopy(r["values"])}
+                    for idx, r in enumerate(groups[key_str], start=1)
+                ]
+                self.sheets[s_name] = SheetData(
+                    name=s_name,
+                    columns=list(src.columns),
+                    rows=rows_copy,
+                    next_id=len(rows_copy) + 1,
+                )
+                created_names.append(s_name)
+
+            self.dirty = True
+            return {
+                "created_sheets": created_names,
+                "total_created": len(created_names),
+                "skipped_groups": max(0, len(group_order) - limit),
+                "workbook": self.get_workbook_overview(),
+            }
+
+    def conditional_rules_column(
+        self,
+        sheet_name: str,
+        result_col_name: str,
+        rules: list[dict[str, Any]],
+        default_value: Any = "",
+        mode: str = "in_place",
+        new_sheet_name: Optional[str] = None,
+    ) -> dict[str, Any]:
+        """Visual IF / IFS rule engine: assign labels/values based on ordered conditions."""
+        with self._lock:
+            src = self._get_sheet(sheet_name)
+            valid_rules = [
+                r for r in (rules or [])
+                if r.get("column") in src.columns and str(r.get("label", "")).strip() != ""
+            ]
+            if not valid_rules:
+                raise ValueError("Define at least one valid rule with a column and output label.")
+
+            use_ar = _has_arabic(src.name)
+            base_col = (result_col_name or ("التصنيف الذكي" if use_ar else "Smart Category")).strip()
+            out_col = base_col
+            idx = 2
+            while out_col in src.columns:
+                out_col = f"{base_col} ({idx})"
+                idx += 1
+
+            fallback = _coerce_input_value(default_value)
+            matched_cnt = 0
+            fallback_cnt = 0
+
+            def eval_row(row_vals: dict[str, Any]) -> Any:
+                nonlocal matched_cnt, fallback_cnt
+                for rule in valid_rules:
+                    col = rule["column"]
+                    op = rule.get("op", "equals")
+                    val = rule.get("value", "")
+                    val2 = rule.get("value2", "")
+                    if self._matches_filter(row_vals.get(col), op, val, val2):
+                        matched_cnt += 1
+                        return _coerce_input_value(rule.get("label", ""))
+                fallback_cnt += 1
+                return fallback
+
+            if mode == "new_sheet":
+                default_sheet = f"تصنيف_{src.name}" if use_ar else f"Tagged_{src.name}"
+                target_name = self._unique_sheet_name(new_sheet_name or default_sheet)
+                new_cols = list(src.columns) + [out_col]
+                new_rows: list[dict[str, Any]] = []
+                for r_idx, row in enumerate(src.rows, start=1):
+                    vals = copy.deepcopy(row["values"])
+                    vals[out_col] = eval_row(vals)
+                    new_rows.append({"_id": r_idx, "values": vals})
+                self.sheets[target_name] = SheetData(
+                    name=target_name,
+                    columns=new_cols,
+                    rows=new_rows,
+                    next_id=len(new_rows) + 1,
+                )
+            else:
+                src.push_undo()
+                src.columns.append(out_col)
+                for row in src.rows:
+                    row["values"][out_col] = eval_row(row["values"])
+                target_name = src.name
+
+            self.dirty = True
+            return {
+                "target_sheet_name": target_name,
+                "result_column": out_col,
+                "matched_rows": matched_cnt,
+                "fallback_rows": fallback_cnt,
+                "workbook": self.get_workbook_overview(),
+            }
 
     # --- Export Helpers ---
 

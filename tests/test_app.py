@@ -258,6 +258,43 @@ class SheetStudioTests(unittest.TestCase):
         self.assertEqual(cb.status_code, 200)
         self.assertEqual(cb.json()["added_columns"], ["المدينة والقطاع"])
 
+        # 6) New Smart Tools: Append/Stack Sheets, Split Sheet by Column, Conditional IF/IFS Rules
+        ap = self.client.post(
+            "/api/smart/append-sheets",
+            json={
+                "sheet_names": ["الطلبات", "الطلبات_الحرجة"],
+                "include_source_col": True,
+                "align_mode": "union",
+                "new_sheet_name": "الطلبات_الموحدة",
+            },
+        )
+        self.assertEqual(ap.status_code, 200)
+        self.assertEqual(ap.json()["merged_sheets_count"], 2)
+        self.assertGreater(ap.json()["total_rows"], 80)
+
+        sp_sh = self.client.post(
+            f"/api/sheet/{orders}/smart/split-sheet",
+            json={"group_col": "حالة الطلب", "max_sheets": 10, "prefix": "حالة"},
+        )
+        self.assertEqual(sp_sh.status_code, 200)
+        self.assertGreaterEqual(sp_sh.json()["total_created"], 2)
+
+        cr = self.client.post(
+            f"/api/sheet/{orders}/smart/conditional-rules",
+            json={
+                "result_col_name": "أولوية الطلب",
+                "rules": [
+                    {"column": "صافي المبلغ", "op": "gte", "value": "5000", "label": "VIP"},
+                    {"column": "حالة الطلب", "op": "equals", "value": "متأخرة", "label": "متابعة عاجلة"},
+                ],
+                "default_value": "عادي",
+                "mode": "in_place",
+            },
+        )
+        self.assertEqual(cr.status_code, 200)
+        self.assertEqual(cr.json()["result_column"], "أولوية الطلب")
+        self.assertGreater(cr.json()["matched_rows"], 0)
+
     def test_upload_xlsx_with_title_banner(self) -> None:
         wb = openpyxl.Workbook()
         ws = wb.active

@@ -128,6 +128,7 @@ class SmartLookupRequest(BaseModel):
     not_found_value: Any = ""
     mode: str = "new_sheet"
     new_sheet_name: Optional[str] = None
+    match_strategy: str = "first"
 
 
 class FilterToSheetRequest(BaseModel):
@@ -149,6 +150,7 @@ class CompareSheetsRequest(BaseModel):
     val_b: Optional[str] = None
     only_differences: bool = False
     new_sheet_name: Optional[str] = None
+    tolerance: float = 0.0
 
 
 class ConditionalRollupRequest(BaseModel):
@@ -172,6 +174,29 @@ class TransformColumnsRequest(BaseModel):
     columns: Optional[list[str]] = None
     separator: str = " - "
     new_column_name: Optional[str] = None
+
+
+class AppendSheetsRequest(BaseModel):
+    sheet_names: list[str]
+    include_source_col: bool = True
+    source_col_name: Optional[str] = None
+    align_mode: str = "union"
+    new_sheet_name: Optional[str] = None
+
+
+class SplitSheetRequest(BaseModel):
+    group_col: str
+    max_sheets: int = 20
+    prefix: Optional[str] = None
+    include_empty: bool = False
+
+
+class ConditionalRulesRequest(BaseModel):
+    result_col_name: str = ""
+    rules: list[dict[str, Any]] = Field(default_factory=list)
+    default_value: Any = ""
+    mode: str = "in_place"
+    new_sheet_name: Optional[str] = None
 
 
 class GraphTokenRequest(BaseModel):
@@ -544,6 +569,7 @@ async def smart_lookup(sheet_name: str, req: SmartLookupRequest) -> dict[str, An
             not_found_value=req.not_found_value,
             mode=req.mode,
             new_sheet_name=req.new_sheet_name,
+            match_strategy=req.match_strategy,
         )
     except (ValueError, KeyError) as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -577,6 +603,21 @@ async def compare_sheets(req: CompareSheetsRequest) -> dict[str, Any]:
             val_a=req.val_a,
             val_b=req.val_b,
             only_differences=req.only_differences,
+            new_sheet_name=req.new_sheet_name,
+            tolerance=req.tolerance,
+        )
+    except (ValueError, KeyError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/smart/append-sheets")
+async def append_sheets(req: AppendSheetsRequest) -> dict[str, Any]:
+    try:
+        return store.append_sheets(
+            sheet_names=req.sheet_names,
+            include_source_col=req.include_source_col,
+            source_col_name=req.source_col_name,
+            align_mode=req.align_mode,
             new_sheet_name=req.new_sheet_name,
         )
     except (ValueError, KeyError) as exc:
@@ -615,6 +656,35 @@ async def transform_columns(sheet_name: str, req: TransformColumnsRequest) -> di
             columns=req.columns,
             separator=req.separator,
             new_column_name=req.new_column_name,
+        )
+    except (ValueError, KeyError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/sheet/{sheet_name}/smart/split-sheet")
+async def split_sheet(sheet_name: str, req: SplitSheetRequest) -> dict[str, Any]:
+    try:
+        return store.split_sheet_by_column(
+            sheet_name=sheet_name,
+            group_col=req.group_col,
+            max_sheets=req.max_sheets,
+            prefix=req.prefix,
+            include_empty=req.include_empty,
+        )
+    except (ValueError, KeyError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/sheet/{sheet_name}/smart/conditional-rules")
+async def conditional_rules(sheet_name: str, req: ConditionalRulesRequest) -> dict[str, Any]:
+    try:
+        return store.conditional_rules_column(
+            sheet_name=sheet_name,
+            result_col_name=req.result_col_name,
+            rules=req.rules,
+            default_value=req.default_value,
+            mode=req.mode,
+            new_sheet_name=req.new_sheet_name,
         )
     except (ValueError, KeyError) as exc:
         raise HTTPException(status_code=400, detail=str(exc))
