@@ -6,7 +6,7 @@
  */
 
 window.BrowserWorkbookEngine = (function () {
-  const DEMO_SHEETS = [
+  const DEMO_SHEETS = window.DEMO_WORKBOOK_SHEETS || [
     {
       name: "المبيعات",
       columns: ["رقم الفاتورة", "التاريخ", "العميل", "المدينة", "الفئة", "الكمية", "سعر الوحدة", "الإجمالي", "الحالة"],
@@ -82,6 +82,8 @@ window.BrowserWorkbookEngine = (function () {
   function toNum(v) {
     if (v === null || v === undefined || typeof v === "boolean" || v === "") return null;
     if (typeof v === "number") return Number.isFinite(v) ? v : null;
+    const rawStr = String(v).trim();
+    if (/^0\d+$/.test(rawStr)) return null;
     const cleaned = String(v)
       .replace(/[,٬$€£]/g, "")
       .replace(/[٠-٩]/g, (d) => "٠١٢٣٤٥٦٧٨٩".indexOf(d))
@@ -227,12 +229,87 @@ window.BrowserWorkbookEngine = (function () {
     return overview();
   }
 
+  function normKey(v) {
+    if (v === null || v === undefined || v === "") return "";
+    const n = toNum(v);
+    if (n !== null && Number.isInteger(n)) return String(n);
+    return String(v).trim().toLowerCase();
+  }
+
+  function uniqueSheetName(base) {
+    const clean = String(base || "Sheet").replace(/[\[\]:*?/\\]/g, "_").trim().slice(0, 28) || "Sheet";
+    let cand = clean;
+    let i = 2;
+    while (store.sheets.has(cand)) cand = `${clean.slice(0, 24)}_${i++}`;
+    return cand;
+  }
+
+  function matchSingleFilter(val, f) {
+    const s = String(val ?? "");
+    const t = String(f.value ?? "");
+    const op = f.op || "contains";
+    if (op === "empty") return !s.trim();
+    if (op === "not_empty") return Boolean(s.trim());
+    if (op === "contains") return s.toLowerCase().includes(t.toLowerCase());
+    if (op === "not_contains") return !s.toLowerCase().includes(t.toLowerCase());
+    if (op === "in_list") {
+      const items = t.split(/[,،|]/).map((x) => x.trim().toLowerCase()).filter(Boolean);
+      return !items.length || items.includes(s.trim().toLowerCase());
+    }
+    if (op === "between") {
+      const t2 = String(f.value2 ?? "");
+      const nv = toNum(s), n1 = toNum(t), n2 = toNum(t2);
+      if (nv !== null && n1 !== null && n2 !== null) {
+        return nv >= Math.min(n1, n2) && nv <= Math.max(n1, n2);
+      }
+      return s >= t && s <= t2;
+    }
+    const n1 = toNum(s), n2 = toNum(t);
+    if (op === "equals") return n1 !== null && n2 !== null ? Math.abs(n1 - n2) < 1e-9 : s.trim().toLowerCase() === t.trim().toLowerCase();
+    if (op === "not_equals") return n1 !== null && n2 !== null ? Math.abs(n1 - n2) >= 1e-9 : s.trim().toLowerCase() !== t.trim().toLowerCase();
+    if (n1 !== null && n2 !== null) {
+      if (op === "gt") return n1 > n2;
+      if (op === "gte") return n1 >= n2;
+      if (op === "lt") return n1 < n2;
+      if (op === "lte") return n1 <= n2;
+    }
+    if (op === "gt") return s > t;
+    if (op === "gte") return s >= t;
+    if (op === "lt") return s < t;
+    if (op === "lte") return s <= t;
+    return true;
+  }
+
+  function filterAndSortRows(sh, { search = "", filters = [], filter_logic = "and", sort_by = null, sort_dir = "asc" } = {}) {
+    let rows = [...sh.rows];
+    const q = (search || "").trim().toLowerCase();
+    if (q) rows = rows.filter((r) => sh.columns.some((c) => String(r.values[c] ?? "").toLowerCase().includes(q)));
+    const validF = (filters || []).filter((f) => sh.columns.includes(f.column));
+    if (validF.length) {
+      const useOr = (filter_logic || "and").toLowerCase() === "or";
+      rows = rows.filter((r) => {
+        const res = validF.map((f) => matchSingleFilter(r.values[f.column], f));
+        return useOr ? res.some(Boolean) : res.every(Boolean);
+      });
+    }
+    if (sort_by && sh.columns.includes(sort_by)) {
+      const mul = sort_dir === "desc" ? -1 : 1;
+      rows.sort((a, b) => {
+        const an = toNum(a.values[sort_by]), bn = toNum(b.values[sort_by]);
+        if (an !== null && bn !== null) return (an - bn) * mul;
+        return String(a.values[sort_by] ?? "").localeCompare(String(b.values[sort_by] ?? "")) * mul;
+      });
+    }
+    return rows;
+  }
+
   function loadDemo() {
     store.sheets.clear();
-    for (const d of DEMO_SHEETS) {
+    const dataset = window.DEMO_WORKBOOK_SHEETS || DEMO_SHEETS;
+    for (const d of dataset) {
       store.sheets.set(d.name, buildSheetFromGrid(d.name, [d.columns, ...d.rows]));
     }
-    store.filename = "تقرير_الشركة_التجريبي.xlsx";
+    store.filename = "منظومة_الأعمال_المتكاملة_7_شيتات.xlsx";
     store.source_url = null;
     store.provider = "demo";
     store.loaded_at = new Date().toISOString().slice(0, 19).replace("T", " ");
@@ -386,6 +463,87 @@ window.BrowserWorkbookEngine = (function () {
       return overview();
     }
 
+    if (path === "/api/smart/compare-sheets" && method === "POST") {
+      const sa = store.sheets.get(body.sheet_a);
+      const sb = store.sheets.get(body.sheet_b);
+      if (!sa || !sb) throw new Error("Select two valid sheets to compare.");
+      const useAr = /[\u0600-\u06FF]/.test(sa.name + sb.name + body.key_a);
+      const mapA = new Map(), mapB = new Map(), rawKey = new Map(), order = [];
+      sa.rows.forEach((r) => {
+        const raw = r.values[body.key_a];
+        const nk = normKey(raw);
+        if (nk && !mapA.has(nk)) { mapA.set(nk, r.values); rawKey.set(nk, raw); order.push(nk); }
+      });
+      sb.rows.forEach((r) => {
+        const raw = r.values[body.key_b];
+        const nk = normKey(raw);
+        if (nk && !mapB.has(nk)) {
+          mapB.set(nk, r.values);
+          if (!rawKey.has(nk)) { rawKey.set(nk, raw); order.push(nk); }
+        }
+      });
+      const hasVals = Boolean(body.val_a && sa.columns.includes(body.val_a) && body.val_b && sb.columns.includes(body.val_b));
+      const colKey = body.key_a === body.key_b ? body.key_a : `${body.key_a} / ${body.key_b}`;
+      const colStatus = useAr ? "نتيجة المطابقة" : "Match Status";
+      const colVa = hasVals ? `${body.val_a} (${sa.name})` : null;
+      let colVb = hasVals ? `${body.val_b} (${sb.name})` : null;
+      if (colVa && colVa === colVb) colVb = `${colVb} [2]`;
+      const colDiff = useAr ? "الفرق (Δ)" : "Difference (Δ)";
+      const outCols = hasVals ? [colKey, colStatus, colVa, colVb, colDiff] : [colKey, colStatus];
+
+      let exact_matches = 0, mismatches = 0, only_in_a = 0, only_in_b = 0, nextId = 1;
+      const outRows = [];
+      for (const nk of order) {
+        const inA = mapA.has(nk), inB = mapB.has(nk);
+        const va = inA && hasVals ? mapA.get(nk)[body.val_a] ?? "" : "";
+        const vb = inB && hasVals ? mapB.get(nk)[body.val_b] ?? "" : "";
+        let diffVal = "", statusTxt = "";
+        if (inA && inB) {
+          let same = true;
+          if (hasVals) {
+            const na = toNum(va), nb = toNum(vb);
+            if (na !== null && nb !== null) {
+              const d = Number((na - nb).toFixed(4));
+              same = Math.abs(d) < 1e-9;
+              diffVal = same ? 0 : d;
+            } else {
+              same = String(va).trim().toLowerCase() === String(vb).trim().toLowerCase();
+              diffVal = same ? "" : `${va} ≠ ${vb}`;
+            }
+          }
+          if (same) {
+            exact_matches += 1;
+            if (body.only_differences) continue;
+            statusTxt = useAr ? "متطابق" : "Matched";
+          } else {
+            mismatches += 1;
+            statusTxt = useAr ? "اختلاف في القيمة" : "Value Mismatch";
+          }
+        } else if (inA) {
+          only_in_a += 1;
+          statusTxt = useAr ? `موجود في (${sa.name}) فقط` : `Only in ${sa.name}`;
+        } else {
+          only_in_b += 1;
+          statusTxt = useAr ? `موجود في (${sb.name}) فقط` : `Only in ${sb.name}`;
+        }
+        const values = { [colKey]: rawKey.get(nk), [colStatus]: statusTxt };
+        if (hasVals) { values[colVa] = va; values[colVb] = vb; values[colDiff] = diffVal; }
+        outRows.push({ _id: nextId++, values });
+      }
+      const createdName = uniqueSheetName(body.new_sheet_name || (useAr ? `مطابقة_${sa.name}_${sb.name}` : `Compare_${sa.name}_${sb.name}`));
+      store.sheets.set(createdName, { name: createdName, columns: outCols, rows: outRows, nextId, undo: [], redo: [] });
+      store.dirty = true;
+      return {
+        new_sheet_name: createdName,
+        exact_matches,
+        mismatches,
+        only_in_a,
+        only_in_b,
+        total_compared: exact_matches + mismatches + only_in_a + only_in_b,
+        workbook: overview(),
+      };
+    }
+
     m = path.match(/^\/api\/sheet\/([^/]+)\/(.+)$/);
     if (m) {
       const sh = store.sheets.get(decodeURIComponent(m[1]));
@@ -393,37 +551,7 @@ window.BrowserWorkbookEngine = (function () {
       const sub = m[2];
 
       if (sub === "query") {
-        let rows = [...sh.rows];
-        const q = (body.search || "").trim().toLowerCase();
-        if (q) rows = rows.filter((r) => sh.columns.some((c) => String(r.values[c] ?? "").toLowerCase().includes(q)));
-        for (const f of body.filters || []) {
-          rows = rows.filter((r) => {
-            const s = String(r.values[f.column] ?? "");
-            const t = String(f.value ?? "");
-            if (f.op === "empty") return !s.trim();
-            if (f.op === "not_empty") return Boolean(s.trim());
-            if (f.op === "contains") return s.toLowerCase().includes(t.toLowerCase());
-            if (f.op === "not_contains") return !s.toLowerCase().includes(t.toLowerCase());
-            const n1 = toNum(s), n2 = toNum(t);
-            if (f.op === "equals") return n1 !== null && n2 !== null ? n1 === n2 : s.toLowerCase() === t.toLowerCase();
-            if (f.op === "not_equals") return n1 !== null && n2 !== null ? n1 !== n2 : s.toLowerCase() !== t.toLowerCase();
-            if (n1 !== null && n2 !== null) {
-              if (f.op === "gt") return n1 > n2;
-              if (f.op === "gte") return n1 >= n2;
-              if (f.op === "lt") return n1 < n2;
-              if (f.op === "lte") return n1 <= n2;
-            }
-            return true;
-          });
-        }
-        if (body.sort_by) {
-          const mul = body.sort_dir === "desc" ? -1 : 1;
-          rows.sort((a, b) => {
-            const an = toNum(a.values[body.sort_by]), bn = toNum(b.values[body.sort_by]);
-            if (an !== null && bn !== null) return (an - bn) * mul;
-            return String(a.values[body.sort_by] ?? "").localeCompare(String(b.values[body.sort_by] ?? "")) * mul;
-          });
-        }
+        const rows = filterAndSortRows(sh, body);
         const types = inferTypes(sh);
         const filtered_totals = {};
         sh.columns.forEach((c) => {
@@ -650,6 +778,155 @@ window.BrowserWorkbookEngine = (function () {
         const grand = ["sum", "count"].includes(body.agg) ? sliced.reduce((s, x) => s + x.value, 0) : null;
         sliced.forEach((it) => (it.share_pct = grand ? Number(((it.value / grand) * 100).toFixed(1)) : null));
         return { sheet_name: sh.name, group_by: body.group_by, value_col: body.value_col, agg: body.agg, items: sliced };
+      }
+
+      if (sub === "smart/lookup") {
+        const tgt = store.sheets.get(body.target_sheet);
+        if (!tgt) throw new Error("Target lookup sheet not found");
+        const colsToPull = (body.pull_columns || []).filter((c) => tgt.columns.includes(c));
+        if (!colsToPull.length) throw new Error("Select at least one column to pull");
+
+        const lmap = new Map();
+        tgt.rows.forEach((r) => {
+          const k = normKey(r.values[body.target_key]);
+          if (k && !lmap.has(k)) lmap.set(k, r.values);
+        });
+        const fallback = coerce(body.not_found_value ?? "");
+        const existing = new Set(sh.columns);
+        const colMapping = colsToPull.map((col) => {
+          let out = existing.has(col) ? `${col} (${tgt.name})` : col;
+          let i = 2;
+          while (existing.has(out)) out = `${col} (${tgt.name} ${i++})`;
+          existing.add(out);
+          return [col, out];
+        });
+
+        let matched = 0, unmatched = 0, resultName = sh.name;
+        if (body.mode === "in_place") {
+          pushUndo(sh);
+          colMapping.forEach(([, out]) => sh.columns.push(out));
+          sh.rows.forEach((r) => {
+            const hit = lmap.get(normKey(r.values[body.source_key]));
+            if (hit) { matched += 1; colMapping.forEach(([orig, out]) => (r.values[out] = hit[orig] ?? fallback)); }
+            else { unmatched += 1; colMapping.forEach(([, out]) => (r.values[out] = fallback)); }
+          });
+          store.dirty = true;
+        } else {
+          resultName = uniqueSheetName(body.new_sheet_name || `${sh.name} + ${tgt.name}`);
+          const mergedCols = [...sh.columns, ...colMapping.map(([, out]) => out)];
+          const mergedRows = sh.rows.map((r, idx) => {
+            const vals = { ...r.values };
+            const hit = lmap.get(normKey(vals[body.source_key]));
+            if (hit) { matched += 1; colMapping.forEach(([orig, out]) => (vals[out] = hit[orig] ?? fallback)); }
+            else { unmatched += 1; colMapping.forEach(([, out]) => (vals[out] = fallback)); }
+            return { _id: idx + 1, values: vals };
+          });
+          store.sheets.set(resultName, { name: resultName, columns: mergedCols, rows: mergedRows, nextId: mergedRows.length + 1, undo: [], redo: [] });
+          store.dirty = true;
+        }
+        return {
+          target_sheet_name: resultName,
+          matched_rows: matched,
+          unmatched_rows: unmatched,
+          total_rows: matched + unmatched,
+          added_columns: colMapping.map(([, out]) => out),
+          workbook: overview(),
+        };
+      }
+
+      if (sub === "smart/filter-to-sheet") {
+        const matched = filterAndSortRows(sh, body);
+        const selCols = (body.columns || sh.columns).filter((c) => sh.columns.includes(c));
+        const finalCols = selCols.length ? selCols : [...sh.columns];
+        const createdName = uniqueSheetName(body.new_sheet_name || `تصفية_${sh.name}`);
+        const outRows = matched.map((r, idx) => {
+          const vals = {};
+          finalCols.forEach((c) => (vals[c] = r.values[c] ?? ""));
+          return { _id: idx + 1, values: vals };
+        });
+        store.sheets.set(createdName, { name: createdName, columns: finalCols, rows: outRows, nextId: outRows.length + 1, undo: [], redo: [] });
+        store.dirty = true;
+        return { new_sheet_name: createdName, extracted_rows: outRows.length, total_source_rows: sh.rows.length, workbook: overview() };
+      }
+
+      if (sub === "smart/rollup") {
+        const det = store.sheets.get(body.detail_sheet);
+        if (!det) throw new Error("Detail sheet not found");
+        const agg = (body.agg || "sum").toLowerCase();
+        const buckets = new Map(), counts = new Map();
+        det.rows.forEach((r) => {
+          if (body.condition_col && det.columns.includes(body.condition_col) && String(body.condition_val ?? "").trim() !== "") {
+            if (!matchSingleFilter(r.values[body.condition_col], { op: body.condition_op || "equals", value: body.condition_val })) return;
+          }
+          const nk = normKey(r.values[body.detail_key]);
+          if (!nk) return;
+          counts.set(nk, (counts.get(nk) || 0) + 1);
+          if (agg !== "count" && body.value_col) {
+            const n = toNum(r.values[body.value_col]);
+            if (n !== null) {
+              if (!buckets.has(nk)) buckets.set(nk, []);
+              buckets.get(nk).push(n);
+            }
+          }
+        });
+        const baseCol = (body.result_col_name || `${agg.toUpperCase()}(${body.value_col || det.name})`).trim();
+        let outCol = baseCol, ci = 2;
+        while (sh.columns.includes(outCol)) outCol = `${baseCol} (${ci++})`;
+
+        const calcKey = (nk) => {
+          if (!nk || !counts.has(nk)) return 0;
+          if (agg === "count") return counts.get(nk);
+          const nums = buckets.get(nk) || [];
+          if (!nums.length) return 0;
+          const v = agg === "sum" ? nums.reduce((a, b) => a + b, 0)
+            : agg === "avg" ? nums.reduce((a, b) => a + b, 0) / nums.length
+            : agg === "min" ? Math.min(...nums) : Math.max(...nums);
+          return Number.isInteger(v) ? v : Number(v.toFixed(2));
+        };
+
+        let targetName = sh.name;
+        if (body.mode === "new_sheet") {
+          targetName = uniqueSheetName(body.new_sheet_name || `ملخص_${sh.name}`);
+          const newCols = [...sh.columns, outCol];
+          const newRows = sh.rows.map((r, idx) => ({ _id: idx + 1, values: { ...r.values, [outCol]: calcKey(normKey(r.values[body.source_key])) } }));
+          store.sheets.set(targetName, { name: targetName, columns: newCols, rows: newRows, nextId: newRows.length + 1, undo: [], redo: [] });
+        } else {
+          pushUndo(sh);
+          sh.columns.push(outCol);
+          sh.rows.forEach((r) => (r.values[outCol] = calcKey(normKey(r.values[body.source_key]))));
+        }
+        store.dirty = true;
+        return { target_sheet_name: targetName, result_column: outCol, workbook: overview() };
+      }
+
+      if (sub === "smart/transform") {
+        if (body.action === "split") {
+          const delim = body.delimiter !== "" ? body.delimiter : " ";
+          const partsList = sh.rows.map((r) => String(r.values[body.column] ?? "").split(delim));
+          const maxP = Math.max(2, Math.min(6, Math.max(...partsList.map((p) => p.length), 2)));
+          pushUndo(sh);
+          const newCols = [];
+          for (let i = 1; i <= maxP; i++) {
+            let c = `${body.column} (${i})`, k = 2;
+            while (sh.columns.includes(c)) c = `${body.column} (${i}_${k++})`;
+            sh.columns.push(c);
+            newCols.push(c);
+          }
+          sh.rows.forEach((r, rIdx) => newCols.forEach((c, cIdx) => (r.values[c] = coerce((partsList[rIdx][cIdx] || "").trim()))));
+          store.dirty = true;
+          return { added_columns: newCols, workbook: overview() };
+        }
+        if (body.action === "combine") {
+          const cols = (body.columns || []).filter((c) => sh.columns.includes(c));
+          if (cols.length < 2) throw new Error("Select at least 2 columns");
+          let outName = (body.new_column_name || cols.join(" + ")).trim();
+          if (sh.columns.includes(outName)) outName = `${outName} (2)`;
+          pushUndo(sh);
+          sh.columns.push(outName);
+          sh.rows.forEach((r) => (r.values[outName] = cols.map((c) => String(r.values[c] ?? "").trim()).filter(Boolean).join(body.separator ?? " - ")));
+          store.dirty = true;
+          return { added_columns: [outName], workbook: overview() };
+        }
       }
     }
 

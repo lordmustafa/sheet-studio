@@ -47,6 +47,7 @@ class LoadUrlRequest(BaseModel):
 class QuerySheetRequest(BaseModel):
     search: str = ""
     filters: list[dict[str, Any]] = Field(default_factory=list)
+    filter_logic: str = "and"
     sort_by: Optional[str] = None
     sort_dir: str = "asc"
     page: int = 1
@@ -111,6 +112,60 @@ class PivotRequest(BaseModel):
     value_col: Optional[str] = None
     agg: str = "count"
     limit: int = 25
+
+
+class SmartLookupRequest(BaseModel):
+    source_key: str
+    target_sheet: str
+    target_key: str
+    pull_columns: list[str]
+    not_found_value: Any = ""
+    mode: str = "new_sheet"
+    new_sheet_name: Optional[str] = None
+
+
+class FilterToSheetRequest(BaseModel):
+    search: str = ""
+    filters: list[dict[str, Any]] = Field(default_factory=list)
+    filter_logic: str = "and"
+    columns: Optional[list[str]] = None
+    sort_by: Optional[str] = None
+    sort_dir: str = "asc"
+    new_sheet_name: Optional[str] = None
+
+
+class CompareSheetsRequest(BaseModel):
+    sheet_a: str
+    key_a: str
+    sheet_b: str
+    key_b: str
+    val_a: Optional[str] = None
+    val_b: Optional[str] = None
+    only_differences: bool = False
+    new_sheet_name: Optional[str] = None
+
+
+class ConditionalRollupRequest(BaseModel):
+    source_key: str
+    detail_sheet: str
+    detail_key: str
+    agg: str = "sum"
+    value_col: Optional[str] = None
+    condition_col: Optional[str] = None
+    condition_op: str = "equals"
+    condition_val: Any = ""
+    result_col_name: Optional[str] = None
+    mode: str = "in_place"
+    new_sheet_name: Optional[str] = None
+
+
+class TransformColumnsRequest(BaseModel):
+    action: str
+    column: Optional[str] = None
+    delimiter: str = " "
+    columns: Optional[list[str]] = None
+    separator: str = " - "
+    new_column_name: Optional[str] = None
 
 
 class GraphTokenRequest(BaseModel):
@@ -233,7 +288,7 @@ async def load_demo_workbook() -> dict[str, Any]:
     return store.load_workbook(
         data=data,
         file_format="xlsx",
-        filename="تقرير_الشركة_التجريبي.xlsx",
+        filename="منظومة_الأعمال_المتكاملة_7_شيتات.xlsx",
         source_url=None,
         provider="demo",
     )
@@ -294,6 +349,7 @@ async def query_sheet(sheet_name: str, req: QuerySheetRequest) -> dict[str, Any]
             sheet_name=sheet_name,
             search=req.search,
             filters=req.filters,
+            filter_logic=req.filter_logic,
             sort_by=req.sort_by,
             sort_dir=req.sort_dir,
             page=req.page,
@@ -443,6 +499,97 @@ async def sheet_analytics(sheet_name: str) -> dict[str, Any]:
 async def sheet_pivot(sheet_name: str, req: PivotRequest) -> dict[str, Any]:
     try:
         return store.compute_pivot(sheet_name, req.group_by, req.value_col, req.agg, req.limit)
+    except (ValueError, KeyError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+# --- Smart Cross-Sheet Operations ---
+
+
+@app.post("/api/sheet/{sheet_name}/smart/lookup")
+async def smart_lookup(sheet_name: str, req: SmartLookupRequest) -> dict[str, Any]:
+    try:
+        return store.smart_lookup(
+            source_sheet=sheet_name,
+            source_key=req.source_key,
+            target_sheet=req.target_sheet,
+            target_key=req.target_key,
+            pull_columns=req.pull_columns,
+            not_found_value=req.not_found_value,
+            mode=req.mode,
+            new_sheet_name=req.new_sheet_name,
+        )
+    except (ValueError, KeyError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/sheet/{sheet_name}/smart/filter-to-sheet")
+async def filter_to_sheet(sheet_name: str, req: FilterToSheetRequest) -> dict[str, Any]:
+    try:
+        return store.extract_filtered_sheet(
+            source_sheet=sheet_name,
+            search=req.search,
+            filters=req.filters,
+            filter_logic=req.filter_logic,
+            columns=req.columns,
+            sort_by=req.sort_by,
+            sort_dir=req.sort_dir,
+            new_sheet_name=req.new_sheet_name,
+        )
+    except (ValueError, KeyError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/smart/compare-sheets")
+async def compare_sheets(req: CompareSheetsRequest) -> dict[str, Any]:
+    try:
+        return store.compare_sheets(
+            sheet_a=req.sheet_a,
+            key_a=req.key_a,
+            sheet_b=req.sheet_b,
+            key_b=req.key_b,
+            val_a=req.val_a,
+            val_b=req.val_b,
+            only_differences=req.only_differences,
+            new_sheet_name=req.new_sheet_name,
+        )
+    except (ValueError, KeyError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/sheet/{sheet_name}/smart/rollup")
+async def conditional_rollup(sheet_name: str, req: ConditionalRollupRequest) -> dict[str, Any]:
+    try:
+        return store.conditional_rollup(
+            source_sheet=sheet_name,
+            source_key=req.source_key,
+            detail_sheet=req.detail_sheet,
+            detail_key=req.detail_key,
+            agg=req.agg,
+            value_col=req.value_col,
+            condition_col=req.condition_col,
+            condition_op=req.condition_op,
+            condition_val=req.condition_val,
+            result_col_name=req.result_col_name,
+            mode=req.mode,
+            new_sheet_name=req.new_sheet_name,
+        )
+    except (ValueError, KeyError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/sheet/{sheet_name}/smart/transform")
+async def transform_columns(sheet_name: str, req: TransformColumnsRequest) -> dict[str, Any]:
+    try:
+        return store.transform_columns(
+            sheet_name=sheet_name,
+            action=req.action,
+            column=req.column,
+            delimiter=req.delimiter,
+            columns=req.columns,
+            separator=req.separator,
+            new_column_name=req.new_column_name,
+        )
     except (ValueError, KeyError) as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 

@@ -48,6 +48,9 @@ def _to_number(val: Any) -> Optional[float]:
     s = str(val).strip()
     if not s:
         return None
+    # Preserve leading-zero identifiers / phone numbers (e.g. "07701012017") as text
+    if re.fullmatch(r"0\d+", s):
+        return None
     # Strip common currency symbols, thousands separators, and percent sign
     cleaned = s.replace(",", "").replace("٬", "").replace("$", "").replace("€", "").replace("£", "").replace("د.ع", "").replace("ر.س", "").replace("SAR", "").replace("USD", "").replace("IQD", "").strip()
     is_pct = cleaned.endswith("%")
@@ -539,7 +542,7 @@ class WorkbookStore:
 
     # --- Querying, Filtering, Sorting & Pagination ---
 
-    def _matches_filter(self, val: Any, op: str, target: Any) -> bool:
+    def _matches_filter(self, val: Any, op: str, target: Any, target2: Any = None) -> bool:
         s_val = "" if val is None else str(val)
         s_target = "" if target is None else str(target)
 
@@ -551,6 +554,18 @@ class WorkbookStore:
             return s_target.lower() in s_val.lower()
         if op == "not_contains":
             return s_target.lower() not in s_val.lower()
+        if op == "in_list":
+            items = [x.strip().lower() for x in re.split(r"[,،|]", s_target) if x.strip()]
+            if not items:
+                return True
+            return s_val.strip().lower() in items
+        if op == "between":
+            s_t2 = "" if target2 is None else str(target2)
+            n_v, n1, n2 = _to_number(val), _to_number(target), _to_number(target2)
+            if n_v is not None and n1 is not None and n2 is not None:
+                lo, hi = min(n1, n2), max(n1, n2)
+                return lo <= n_v <= hi
+            return s_target <= s_val <= s_t2
         if op == "equals":
             n1, n2 = _to_number(val), _to_number(target)
             if n1 is not None and n2 is not None:
@@ -580,11 +595,63 @@ class WorkbookStore:
                 return s_val <= s_target
         return True
 
+    def _apply_filters_and_sort(
+        self,
+        sheet: SheetData,
+        search: str = "",
+        filters: Optional[list[dict[str, Any]]] = None,
+        filter_logic: str = "and",
+        sort_by: Optional[str] = None,
+        sort_dir: str = "asc",
+    ) -> list[dict[str, Any]]:
+        rows = list(sheet.rows)
+        q = (search or "").strip().lower()
+        if q:
+            rows = [
+                r
+                for r in rows
+                if any(q in str(v).lower() for v in r["values"].values() if v not in ("", None))
+            ]
+
+        valid_filters = [f for f in (filters or []) if f.get("column") in sheet.columns]
+        if valid_filters:
+            use_or = (filter_logic or "and").lower() == "or"
+            filtered: list[dict[str, Any]] = []
+            for r in rows:
+                checks = [
+                    self._matches_filter(
+                        r["values"].get(f["column"]),
+                        f.get("op", "contains"),
+                        f.get("value", ""),
+                        f.get("value2", ""),
+                    )
+                    for f in valid_filters
+                ]
+                if (any(checks) if use_or else all(checks)):
+                    filtered.append(r)
+            rows = filtered
+
+        if sort_by and sort_by in sheet.columns:
+            reverse = sort_dir.lower() == "desc"
+
+            def sort_key(r: dict[str, Any]) -> tuple[int, int, Any]:
+                v = r["values"].get(sort_by)
+                if v in ("", None):
+                    return (1, 0, "")
+                num = _to_number(v)
+                if num is not None:
+                    return (0, 0, num)
+                return (0, 1, str(v).lower())
+
+            rows.sort(key=sort_key, reverse=reverse)
+        return rows
+
     def query_sheet(
         self,
         sheet_name: str,
         search: str = "",
         filters: Optional[list[dict[str, Any]]] = None,
+        filter_logic: str = "and",
         sort_by: Optional[str] = None,
         sort_dir: str = "asc",
         page: int = 1,
@@ -592,40 +659,7 @@ class WorkbookStore:
     ) -> dict[str, Any]:
         with self._lock:
             sheet = self._get_sheet(sheet_name)
-            rows = list(sheet.rows)
-
-            # Global search
-            q = (search or "").strip().lower()
-            if q:
-                rows = [
-                    r
-                    for r in rows
-                    if any(q in str(v).lower() for v in r["values"].values() if v not in ("", None))
-                ]
-
-            # Per-column filters
-            if filters:
-                for flt in filters:
-                    col = flt.get("column")
-                    op = flt.get("op", "contains")
-                    val = flt.get("value", "")
-                    if col in sheet.columns:
-                        rows = [r for r in rows if self._matches_filter(r["values"].get(col), op, val)]
-
-            # Sorting (numeric-aware)
-            if sort_by and sort_by in sheet.columns:
-                reverse = sort_dir.lower() == "desc"
-
-                def sort_key(r: dict[str, Any]) -> tuple[int, int, Any]:
-                    v = r["values"].get(sort_by)
-                    if v in ("", None):
-                        return (1, 0, "")
-                    num = _to_number(v)
-                    if num is not None:
-                        return (0, 0, num)
-                    return (0, 1, str(v).lower())
-
-                rows.sort(key=sort_key, reverse=reverse)
+            rows = self._apply_filters_and_sort(sheet, search, filters, filter_logic, sort_by, sort_dir)
 
             # Live filtered totals for numeric columns
             col_types = sheet.infer_column_types()
@@ -1140,6 +1174,445 @@ class WorkbookStore:
                 "grand_total": round(grand_total, 4) if grand_total is not None else None,
                 "items": items,
             }
+
+    # --- Smart Cross-Sheet Operations (Lookup, Filter-to-Sheet, Compare, Rollup, Split/Combine) ---
+
+    def _unique_sheet_name(self, base_name: str) -> str:
+        clean = re.sub(r"[\[\]:\*\?/\\]", "_", (base_name or "Sheet").strip())[:28] or "Sheet"
+        candidate = clean
+        idx = 2
+        while candidate in self.sheets:
+            candidate = f"{clean[:24]}_{idx}"
+            idx += 1
+        return candidate
+
+    @staticmethod
+    def _norm_key(val: Any) -> str:
+        if val is None or val == "":
+            return ""
+        num = _to_number(val)
+        if num is not None and float(num).is_integer():
+            return str(int(num))
+        return str(val).strip().lower()
+
+    def smart_lookup(
+        self,
+        source_sheet: str,
+        source_key: str,
+        target_sheet: str,
+        target_key: str,
+        pull_columns: list[str],
+        not_found_value: Any = "",
+        mode: str = "new_sheet",
+        new_sheet_name: Optional[str] = None,
+    ) -> dict[str, Any]:
+        with self._lock:
+            src = self._get_sheet(source_sheet)
+            tgt = self._get_sheet(target_sheet)
+            if source_key not in src.columns:
+                raise KeyError(f"Key '{source_key}' not found in '{source_sheet}'.")
+            if target_key not in tgt.columns:
+                raise KeyError(f"Key '{target_key}' not found in '{target_sheet}'.")
+            cols_to_pull = [c for c in pull_columns if c in tgt.columns]
+            if not cols_to_pull:
+                raise ValueError("Select at least one column to pull from the lookup sheet.")
+
+            # Build normalized lookup index (first match wins, like XLOOKUP/VLOOKUP)
+            lookup_map: dict[str, dict[str, Any]] = {}
+            for r in tgt.rows:
+                k = self._norm_key(r["values"].get(target_key))
+                if k and k not in lookup_map:
+                    lookup_map[k] = r["values"]
+
+            fallback = _coerce_input_value(not_found_value)
+
+            # Disambiguate pulled column names against source columns
+            out_col_mapping: list[tuple[str, str]] = []
+            existing_names = set(src.columns)
+            for col in cols_to_pull:
+                out_name = col if col not in existing_names else f"{col} ({tgt.name})"
+                suffix = 2
+                while out_name in existing_names:
+                    out_name = f"{col} ({tgt.name} {suffix})"
+                    suffix += 1
+                existing_names.add(out_name)
+                out_col_mapping.append((col, out_name))
+
+            matched = 0
+            unmatched = 0
+
+            if mode == "in_place":
+                src.push_undo()
+                for _, out_name in out_col_mapping:
+                    src.columns.append(out_name)
+                for row in src.rows:
+                    k = self._norm_key(row["values"].get(source_key))
+                    hit = lookup_map.get(k) if k else None
+                    if hit is not None:
+                        matched += 1
+                        for orig_col, out_name in out_col_mapping:
+                            row["values"][out_name] = hit.get(orig_col, fallback)
+                    else:
+                        unmatched += 1
+                        for _, out_name in out_col_mapping:
+                            row["values"][out_name] = fallback
+                self.dirty = True
+                result_name = src.name
+            else:
+                created_name = self._unique_sheet_name(new_sheet_name or f"{src.name} + {tgt.name}")
+                merged_cols = list(src.columns) + [out_n for _, out_n in out_col_mapping]
+                merged_rows: list[dict[str, Any]] = []
+                next_id = 1
+                for row in src.rows:
+                    vals = copy.deepcopy(row["values"])
+                    k = self._norm_key(vals.get(source_key))
+                    hit = lookup_map.get(k) if k else None
+                    if hit is not None:
+                        matched += 1
+                        for orig_col, out_name in out_col_mapping:
+                            vals[out_name] = hit.get(orig_col, fallback)
+                    else:
+                        unmatched += 1
+                        for _, out_name in out_col_mapping:
+                            vals[out_name] = fallback
+                    merged_rows.append({"_id": next_id, "values": vals})
+                    next_id += 1
+                self.sheets[created_name] = SheetData(
+                    name=created_name,
+                    columns=merged_cols,
+                    rows=merged_rows,
+                    next_id=next_id,
+                )
+                self.dirty = True
+                result_name = created_name
+
+            return {
+                "target_sheet_name": result_name,
+                "matched_rows": matched,
+                "unmatched_rows": unmatched,
+                "total_rows": matched + unmatched,
+                "added_columns": [out_n for _, out_n in out_col_mapping],
+                "workbook": self.get_workbook_overview(),
+            }
+
+    def extract_filtered_sheet(
+        self,
+        source_sheet: str,
+        search: str = "",
+        filters: Optional[list[dict[str, Any]]] = None,
+        filter_logic: str = "and",
+        columns: Optional[list[str]] = None,
+        sort_by: Optional[str] = None,
+        sort_dir: str = "asc",
+        new_sheet_name: Optional[str] = None,
+    ) -> dict[str, Any]:
+        with self._lock:
+            src = self._get_sheet(source_sheet)
+            matched_rows = self._apply_filters_and_sort(src, search, filters, filter_logic, sort_by, sort_dir)
+            selected_cols = [c for c in (columns or src.columns) if c in src.columns] or list(src.columns)
+            created_name = self._unique_sheet_name(new_sheet_name or f"تصفية_{src.name}")
+
+            out_rows: list[dict[str, Any]] = []
+            for idx, r in enumerate(matched_rows, start=1):
+                out_rows.append({"_id": idx, "values": {c: copy.deepcopy(r["values"].get(c, "")) for c in selected_cols}})
+
+            self.sheets[created_name] = SheetData(
+                name=created_name,
+                columns=selected_cols,
+                rows=out_rows,
+                next_id=len(out_rows) + 1,
+            )
+            self.dirty = True
+            return {
+                "new_sheet_name": created_name,
+                "extracted_rows": len(out_rows),
+                "total_source_rows": len(src.rows),
+                "workbook": self.get_workbook_overview(),
+            }
+
+    def compare_sheets(
+        self,
+        sheet_a: str,
+        key_a: str,
+        sheet_b: str,
+        key_b: str,
+        val_a: Optional[str] = None,
+        val_b: Optional[str] = None,
+        only_differences: bool = False,
+        new_sheet_name: Optional[str] = None,
+    ) -> dict[str, Any]:
+        with self._lock:
+            sa = self._get_sheet(sheet_a)
+            sb = self._get_sheet(sheet_b)
+            if key_a not in sa.columns:
+                raise KeyError(f"Column '{key_a}' not found in '{sheet_a}'.")
+            if key_b not in sb.columns:
+                raise KeyError(f"Column '{key_b}' not found in '{sheet_b}'.")
+
+            use_ar = _has_arabic(sheet_a) or _has_arabic(sheet_b) or _has_arabic(key_a)
+
+            map_a: dict[str, dict[str, Any]] = {}
+            order_keys: list[str] = []
+            raw_display_key: dict[str, Any] = {}
+
+            for r in sa.rows:
+                raw_k = r["values"].get(key_a)
+                nk = self._norm_key(raw_k)
+                if nk and nk not in map_a:
+                    map_a[nk] = r["values"]
+                    raw_display_key[nk] = raw_k
+                    order_keys.append(nk)
+
+            map_b: dict[str, dict[str, Any]] = {}
+            for r in sb.rows:
+                raw_k = r["values"].get(key_b)
+                nk = self._norm_key(raw_k)
+                if nk and nk not in map_b:
+                    map_b[nk] = r["values"]
+                    if nk not in raw_display_key:
+                        raw_display_key[nk] = raw_k
+                        order_keys.append(nk)
+
+            has_vals = bool(val_a and val_a in sa.columns and val_b and val_b in sb.columns)
+            col_key = key_a if key_a == key_b else f"{key_a} / {key_b}"
+            col_status = "نتيجة المطابقة" if use_ar else "Match Status"
+            col_va = f"{val_a} ({sa.name})" if has_vals else None
+            col_vb = f"{val_b} ({sb.name})" if has_vals else None
+            col_diff = "الفرق (Δ)" if use_ar else "Difference (Δ)"
+
+            out_cols = [col_key, col_status]
+            if has_vals and col_va and col_vb:
+                if col_va == col_vb:
+                    col_vb = f"{col_vb} [2]"
+                out_cols.extend([col_va, col_vb, col_diff])
+
+            exact_cnt = 0
+            mismatch_cnt = 0
+            only_a_cnt = 0
+            only_b_cnt = 0
+            out_rows: list[dict[str, Any]] = []
+            next_id = 1
+
+            for nk in order_keys:
+                in_a = nk in map_a
+                in_b = nk in map_b
+                va = map_a[nk].get(val_a, "") if (in_a and has_vals and val_a) else ""
+                vb = map_b[nk].get(val_b, "") if (in_b and has_vals and val_b) else ""
+                diff_val: Any = ""
+
+                if in_a and in_b:
+                    if has_vals:
+                        na, nb = _to_number(va), _to_number(vb)
+                        if na is not None and nb is not None:
+                            d = round(na - nb, 4)
+                            diff_val = 0 if abs(d) < 1e-9 else d
+                            is_same = abs(d) < 1e-9
+                        else:
+                            is_same = str(va).strip().lower() == str(vb).strip().lower()
+                            diff_val = "" if is_same else f"{va} ≠ {vb}"
+                    else:
+                        is_same = True
+
+                    if is_same:
+                        exact_cnt += 1
+                        if only_differences:
+                            continue
+                        status_txt = "متطابق" if use_ar else "Matched"
+                    else:
+                        mismatch_cnt += 1
+                        status_txt = "اختلاف في القيمة" if use_ar else "Value Mismatch"
+                elif in_a:
+                    only_a_cnt += 1
+                    status_txt = f"موجود في ({sa.name}) فقط" if use_ar else f"Only in {sa.name}"
+                else:
+                    only_b_cnt += 1
+                    status_txt = f"موجود في ({sb.name}) فقط" if use_ar else f"Only in {sb.name}"
+
+                row_dict: dict[str, Any] = {
+                    col_key: raw_display_key[nk],
+                    col_status: status_txt,
+                }
+                if has_vals and col_va and col_vb:
+                    row_dict[col_va] = va
+                    row_dict[col_vb] = vb
+                    row_dict[col_diff] = diff_val
+
+                out_rows.append({"_id": next_id, "values": row_dict})
+                next_id += 1
+
+            default_title = f"مطابقة_{sa.name}_{sb.name}" if use_ar else f"Compare_{sa.name}_{sb.name}"
+            created_name = self._unique_sheet_name(new_sheet_name or default_title)
+            self.sheets[created_name] = SheetData(
+                name=created_name,
+                columns=out_cols,
+                rows=out_rows,
+                next_id=next_id,
+            )
+            self.dirty = True
+            return {
+                "new_sheet_name": created_name,
+                "exact_matches": exact_cnt,
+                "mismatches": mismatch_cnt,
+                "only_in_a": only_a_cnt,
+                "only_in_b": only_b_cnt,
+                "total_compared": exact_cnt + mismatch_cnt + only_a_cnt + only_b_cnt,
+                "workbook": self.get_workbook_overview(),
+            }
+
+    def conditional_rollup(
+        self,
+        source_sheet: str,
+        source_key: str,
+        detail_sheet: str,
+        detail_key: str,
+        agg: str = "sum",
+        value_col: Optional[str] = None,
+        condition_col: Optional[str] = None,
+        condition_op: str = "equals",
+        condition_val: Any = "",
+        result_col_name: Optional[str] = None,
+        mode: str = "in_place",
+        new_sheet_name: Optional[str] = None,
+    ) -> dict[str, Any]:
+        with self._lock:
+            src = self._get_sheet(source_sheet)
+            det = self._get_sheet(detail_sheet)
+            if source_key not in src.columns:
+                raise KeyError(f"Column '{source_key}' not found in '{source_sheet}'.")
+            if detail_key not in det.columns:
+                raise KeyError(f"Column '{detail_key}' not found in '{detail_sheet}'.")
+            agg_op = agg.lower()
+            if agg_op not in ("sum", "count", "avg", "min", "max"):
+                raise ValueError(f"Unsupported aggregation: {agg}")
+            if agg_op != "count" and (not value_col or value_col not in det.columns):
+                raise ValueError("Select a numeric value column for this rollup.")
+
+            buckets: dict[str, list[float]] = {}
+            counts: dict[str, int] = {}
+
+            for r in det.rows:
+                if condition_col and condition_col in det.columns and str(condition_val).strip() != "":
+                    if not self._matches_filter(r["values"].get(condition_col), condition_op, condition_val):
+                        continue
+                nk = self._norm_key(r["values"].get(detail_key))
+                if not nk:
+                    continue
+                counts[nk] = counts.get(nk, 0) + 1
+                if agg_op != "count" and value_col:
+                    num = _to_number(r["values"].get(value_col))
+                    if num is not None:
+                        buckets.setdefault(nk, []).append(num)
+
+            base_col = (result_col_name or f"{agg_op.upper()}({value_col or detail_sheet})").strip()
+            existing = set(src.columns)
+            out_col = base_col
+            i = 2
+            while out_col in existing:
+                out_col = f"{base_col} ({i})"
+                i += 1
+
+            def calc_for_key(nk: str) -> Any:
+                if not nk or nk not in counts:
+                    return 0
+                if agg_op == "count":
+                    return counts[nk]
+                nums = buckets.get(nk, [])
+                if not nums:
+                    return 0
+                if agg_op == "sum":
+                    val = sum(nums)
+                elif agg_op == "avg":
+                    val = sum(nums) / len(nums)
+                elif agg_op == "min":
+                    val = min(nums)
+                else:
+                    val = max(nums)
+                return int(val) if float(val).is_integer() else round(val, 2)
+
+            if mode == "new_sheet":
+                created_name = self._unique_sheet_name(new_sheet_name or f"ملخص_{src.name}")
+                new_cols = list(src.columns) + [out_col]
+                new_rows: list[dict[str, Any]] = []
+                for idx, row in enumerate(src.rows, start=1):
+                    vals = copy.deepcopy(row["values"])
+                    vals[out_col] = calc_for_key(self._norm_key(vals.get(source_key)))
+                    new_rows.append({"_id": idx, "values": vals})
+                self.sheets[created_name] = SheetData(
+                    name=created_name,
+                    columns=new_cols,
+                    rows=new_rows,
+                    next_id=len(new_rows) + 1,
+                )
+                self.dirty = True
+                target_name = created_name
+            else:
+                src.push_undo()
+                src.columns.append(out_col)
+                for row in src.rows:
+                    row["values"][out_col] = calc_for_key(self._norm_key(row["values"].get(source_key)))
+                self.dirty = True
+                target_name = src.name
+
+            return {
+                "target_sheet_name": target_name,
+                "result_column": out_col,
+                "workbook": self.get_workbook_overview(),
+            }
+
+    def transform_columns(
+        self,
+        sheet_name: str,
+        action: str,
+        column: Optional[str] = None,
+        delimiter: str = " ",
+        columns: Optional[list[str]] = None,
+        separator: str = " - ",
+        new_column_name: Optional[str] = None,
+    ) -> dict[str, Any]:
+        with self._lock:
+            sheet = self._get_sheet(sheet_name)
+            act = action.lower()
+            if act == "split":
+                if not column or column not in sheet.columns:
+                    raise KeyError("Select a valid column to split.")
+                delim = delimiter if delimiter != "" else " "
+                split_parts = [str(r["values"].get(column, "")).split(delim) for r in sheet.rows]
+                max_parts = min(max((len(p) for p in split_parts), default=2), 6)
+                max_parts = max(max_parts, 2)
+
+                sheet.push_undo()
+                new_cols: list[str] = []
+                for idx in range(1, max_parts + 1):
+                    cand = f"{column} ({idx})"
+                    s_i = 2
+                    while cand in sheet.columns:
+                        cand = f"{column} ({idx}_{s_i})"
+                        s_i += 1
+                    sheet.columns.append(cand)
+                    new_cols.append(cand)
+
+                for row, parts in zip(sheet.rows, split_parts):
+                    for idx, c_name in enumerate(new_cols):
+                        row["values"][c_name] = _coerce_input_value(parts[idx].strip() if idx < len(parts) else "")
+                self.dirty = True
+                return {"added_columns": new_cols, "workbook": self.get_workbook_overview()}
+
+            if act == "combine":
+                cols = [c for c in (columns or []) if c in sheet.columns]
+                if len(cols) < 2:
+                    raise ValueError("Select at least 2 columns to combine.")
+                out_name = (new_column_name or " + ".join(cols)).strip()
+                if out_name in sheet.columns:
+                    out_name = f"{out_name} (2)"
+                sheet.push_undo()
+                sheet.columns.append(out_name)
+                for row in sheet.rows:
+                    vals = [str(row["values"].get(c, "")).strip() for c in cols if str(row["values"].get(c, "")).strip()]
+                    row["values"][out_name] = separator.join(vals)
+                self.dirty = True
+                return {"added_columns": [out_name], "workbook": self.get_workbook_overview()}
+
+            raise ValueError(f"Unsupported column transform action: {action}")
 
     # --- Export Helpers ---
 

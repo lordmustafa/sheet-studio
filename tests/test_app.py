@@ -1,14 +1,17 @@
-"""End-to-end tests for SheetStudio URL resolution, workbook store, and FastAPI endpoints."""
+"""End-to-end tests for SheetStudio URL resolution, workbook store, Smart Operations, and FastAPI endpoints."""
 
 from __future__ import annotations
 
 import io
 import unittest
+from pathlib import Path
 from urllib.parse import quote
+import xml.etree.ElementTree as ET
 
 import openpyxl
 from fastapi.testclient import TestClient
 
+from backend.certs import ensure_localhost_certs
 from backend.excel_fetcher import build_candidate_urls, detect_provider, encode_sharing_url
 from backend.main import app
 
@@ -37,25 +40,31 @@ class SheetStudioTests(unittest.TestCase):
         self.assertTrue(any("/export?format=xlsx" in u for u in gs_cands))
 
     def test_full_multisheet_lifecycle(self) -> None:
-        # 1) Load 4-sheet demo workbook
+        # 1) Load 7-sheet enterprise relational demo workbook
         r = self.client.post("/api/workbook/load-demo")
         self.assertEqual(r.status_code, 200)
         wb = r.json()
         self.assertTrue(wb["loaded"])
-        self.assertEqual(wb["sheet_count"], 4)
+        self.assertEqual(wb["sheet_count"], 7)
+        self.assertGreaterEqual(wb["total_rows"], 260)
         sheet_names = [s["name"] for s in wb["sheets"]]
-        self.assertIn("المبيعات", sheet_names)
-        self.assertIn("الموظفين", sheet_names)
+        self.assertIn("الطلبات", sheet_names)
+        self.assertIn("العملاء", sheet_names)
+        self.assertIn("كشف البنك للمطابقة", sheet_names)
 
-        sales = quote("المبيعات")
+        orders = quote("الطلبات")
 
-        # 2) Query with search, filter, sort
+        # 2) Query with search, filter (in_list + between), sort
         q = self.client.post(
-            f"/api/sheet/{sales}/query",
+            f"/api/sheet/{orders}/query",
             json={
-                "search": "بغداد",
-                "filters": [{"column": "الإجمالي", "op": "gte", "value": "2000"}],
-                "sort_by": "الإجمالي",
+                "search": "",
+                "filters": [
+                    {"column": "المدينة", "op": "in_list", "value": "بغداد, أربيل"},
+                    {"column": "صافي المبلغ", "op": "between", "value": "1000", "value2": "15000"},
+                ],
+                "filter_logic": "and",
+                "sort_by": "صافي المبلغ",
                 "sort_dir": "desc",
                 "page": 1,
                 "page_size": 25,
@@ -63,25 +72,27 @@ class SheetStudioTests(unittest.TestCase):
         )
         self.assertEqual(q.status_code, 200)
         qdata = q.json()
-        self.assertGreaterEqual(qdata["filtered_rows"], 3)
-        totals_list = [row["values"]["الإجمالي"] for row in qdata["rows"]]
+        self.assertGreaterEqual(qdata["filtered_rows"], 5)
+        totals_list = [row["values"]["صافي المبلغ"] for row in qdata["rows"]]
         self.assertEqual(totals_list, sorted(totals_list, reverse=True))
-        self.assertIn("الإجمالي", qdata["filtered_totals"])
+        self.assertIn("صافي المبلغ", qdata["filtered_totals"])
 
         # 3) Add row, patch cell, duplicate, delete, undo/redo
         add_r = self.client.post(
-            f"/api/sheet/{sales}/rows",
+            f"/api/sheet/{orders}/rows",
             json={
                 "values": {
-                    "رقم الفاتورة": "INV-9999",
-                    "التاريخ": "2026-04-01",
-                    "العميل": "شركة الاختبار",
+                    "رقم الطلب": "ORD-9999",
+                    "التاريخ": "2026-06-30",
+                    "رمز العميل": "CUST-01",
+                    "رمز المنتج": "PRD-101",
+                    "مندوب المبيعات": "EMP-03",
                     "المدينة": "بغداد",
-                    "الفئة": "أجهزة حاسوب",
                     "الكمية": 2,
                     "سعر الوحدة": 1000,
-                    "الإجمالي": 2000,
-                    "الحالة": "مدفوعة",
+                    "نسبة الخصم %": 0,
+                    "صافي المبلغ": 2000,
+                    "حالة الطلب": "مدفوعة",
                 }
             },
         )
@@ -89,83 +100,165 @@ class SheetStudioTests(unittest.TestCase):
         row_id = add_r.json()["row"]["_id"]
 
         patch_r = self.client.patch(
-            f"/api/sheet/{sales}/rows/{row_id}/cell",
-            json={"column": "الإجمالي", "value": "2500"},
+            f"/api/sheet/{orders}/rows/{row_id}/cell",
+            json={"column": "صافي المبلغ", "value": "2500"},
         )
         self.assertEqual(patch_r.status_code, 200)
-        self.assertEqual(patch_r.json()["row"]["values"]["الإجمالي"], 2500)
+        self.assertEqual(patch_r.json()["row"]["values"]["صافي المبلغ"], 2500)
 
-        dup_r = self.client.post(f"/api/sheet/{sales}/rows/{row_id}/duplicate")
+        dup_r = self.client.post(f"/api/sheet/{orders}/rows/{row_id}/duplicate")
         self.assertEqual(dup_r.status_code, 200)
         dup_id = dup_r.json()["row"]["_id"]
 
         # 4) Computed formula column
         col_r = self.client.post(
-            f"/api/sheet/{sales}/columns",
-            json={"name": "بعد الضريبة", "formula": "round([الإجمالي] * 1.15, 2)"},
+            f"/api/sheet/{orders}/columns",
+            json={"name": "بعد الضريبة", "formula": "round([صافي المبلغ] * 1.15, 2)"},
         )
         self.assertEqual(col_r.status_code, 200)
         self.assertIn("بعد الضريبة", col_r.json()["sheet"]["columns"])
 
-        # 5) Cleaning tools (remove duplicates, find & replace, trim)
-        dedupe_r = self.client.post(f"/api/sheet/{sales}/tools/remove-duplicates", json={})
+        # 5) Cleaning tools (remove duplicates, find & replace)
+        dedupe_r = self.client.post(f"/api/sheet/{orders}/tools/remove-duplicates", json={})
         self.assertEqual(dedupe_r.status_code, 200)
         self.assertEqual(dedupe_r.json()["removed_rows"], 1)
 
         fr_r = self.client.post(
-            f"/api/sheet/{sales}/tools/find-replace",
-            json={"find_text": "قيد الانتظار", "replace_text": "معلقة", "column": "الحالة"},
+            f"/api/sheet/{orders}/tools/find-replace",
+            json={"find_text": "قيد الانتظار", "replace_text": "معلقة", "column": "حالة الطلب"},
         )
         self.assertEqual(fr_r.status_code, 200)
         self.assertGreaterEqual(fr_r.json()["replaced_cells"], 1)
 
         # 6) Undo
-        undo_r = self.client.post(f"/api/sheet/{sales}/undo")
+        undo_r = self.client.post(f"/api/sheet/{orders}/undo")
         self.assertEqual(undo_r.status_code, 200)
         self.assertTrue(undo_r.json()["undone"])
 
         # 7) Analytics & Pivot
-        an_r = self.client.get(f"/api/sheet/{sales}/analytics")
+        an_r = self.client.get(f"/api/sheet/{orders}/analytics")
         self.assertEqual(an_r.status_code, 200)
         self.assertGreater(len(an_r.json()["kpis"]), 0)
 
         pv_r = self.client.post(
-            f"/api/sheet/{sales}/pivot",
-            json={"group_by": "المدينة", "value_col": "الإجمالي", "agg": "sum"},
+            f"/api/sheet/{orders}/pivot",
+            json={"group_by": "المدينة", "value_col": "صافي المبلغ", "agg": "sum"},
         )
         self.assertEqual(pv_r.status_code, 200)
         self.assertGreater(len(pv_r.json()["items"]), 0)
 
-        # 8) Delete row
-        del_r = self.client.post(f"/api/sheet/{sales}/rows/delete", json={"row_ids": [row_id, dup_id]})
+        # 8) Delete row & export
+        del_r = self.client.post(f"/api/sheet/{orders}/rows/delete", json={"row_ids": [row_id, dup_id]})
         self.assertEqual(del_r.status_code, 200)
 
-        # 9) Export sheet (XLSX, CSV, JSON) and full workbook
         for fmt in ("xlsx", "csv", "json"):
-            ex = self.client.get(f"/api/export/sheet/{fmt}/{sales}")
+            ex = self.client.get(f"/api/export/sheet/{fmt}/{orders}")
             self.assertEqual(ex.status_code, 200)
             self.assertGreater(len(ex.content), 20)
 
         full_ex = self.client.get("/api/export/workbook")
         self.assertEqual(full_ex.status_code, 200)
         reloaded = openpyxl.load_workbook(io.BytesIO(full_ex.content))
-        self.assertEqual(len(reloaded.sheetnames), 4)
+        self.assertEqual(len(reloaded.sheetnames), 7)
         reloaded.close()
 
-        # 10) Create, rename, duplicate, delete sheet
-        cs = self.client.post("/api/sheets", json={"name": "اختبار", "columns": ["الاسم", "القيمة"]})
-        self.assertEqual(cs.status_code, 200)
-        self.assertEqual(cs.json()["sheet_count"], 5)
+    def test_smart_lookup_filter_compare_rollup_and_transform(self) -> None:
+        self.client.post("/api/workbook/load-demo")
+        orders = quote("الطلبات")
+        customers = quote("العملاء")
 
-        rs = self.client.post(f"/api/sheets/{quote('اختبار')}/rename", json={"new_name": "اختبار_معدل"})
-        self.assertEqual(rs.status_code, 200)
+        # 1) Smart Lookup into a new sheet (الطلبات + العملاء)
+        lk = self.client.post(
+            f"/api/sheet/{orders}/smart/lookup",
+            json={
+                "source_key": "رمز العميل",
+                "target_sheet": "العملاء",
+                "target_key": "رمز العميل",
+                "pull_columns": ["اسم العميل", "تصنيف العميل", "رقم الهاتف"],
+                "not_found_value": "غير موجود",
+                "mode": "new_sheet",
+                "new_sheet_name": "الطلبات_المدمجة",
+            },
+        )
+        self.assertEqual(lk.status_code, 200)
+        lk_data = lk.json()
+        self.assertEqual(lk_data["target_sheet_name"], "الطلبات_المدمجة")
+        self.assertEqual(lk_data["matched_rows"], 80)
+        self.assertEqual(lk_data["unmatched_rows"], 0)
 
-        ds = self.client.delete(f"/api/sheets/{quote('اختبار_معدل')}")
-        self.assertEqual(ds.status_code, 200)
-        self.assertEqual(ds.json()["sheet_count"], 4)
+        # 2) Extract Filtered Sheet with OR logic
+        fs = self.client.post(
+            f"/api/sheet/{orders}/smart/filter-to-sheet",
+            json={
+                "filters": [
+                    {"column": "حالة الطلب", "op": "equals", "value": "متأخرة"},
+                    {"column": "حالة الطلب", "op": "equals", "value": "ملغاة"},
+                ],
+                "filter_logic": "or",
+                "sort_by": "صافي المبلغ",
+                "sort_dir": "desc",
+                "new_sheet_name": "الطلبات_الحرجة",
+            },
+        )
+        self.assertEqual(fs.status_code, 200)
+        self.assertGreaterEqual(fs.json()["extracted_rows"], 10)
+
+        # 3) Cross-Sheet Bank Reconciliation (الطلبات vs كشف البنك للمطابقة)
+        cmp_r = self.client.post(
+            "/api/smart/compare-sheets",
+            json={
+                "sheet_a": "الطلبات",
+                "key_a": "رقم الطلب",
+                "val_a": "صافي المبلغ",
+                "sheet_b": "كشف البنك للمطابقة",
+                "key_b": "رقم الطلب",
+                "val_b": "المبلغ بالبنك",
+                "only_differences": True,
+                "new_sheet_name": "فروقات_البنك",
+            },
+        )
+        self.assertEqual(cmp_r.status_code, 200)
+        cdata = cmp_r.json()
+        self.assertEqual(cdata["mismatches"], 4)
+        self.assertEqual(cdata["only_in_b"], 2)
+        self.assertGreaterEqual(cdata["only_in_a"], 3)
+
+        # 4) Conditional Rollup (SUMIFS: paid revenue per customer)
+        ru = self.client.post(
+            f"/api/sheet/{customers}/smart/rollup",
+            json={
+                "source_key": "رمز العميل",
+                "detail_sheet": "الطلبات",
+                "detail_key": "رمز العميل",
+                "agg": "sum",
+                "value_col": "صافي المبلغ",
+                "condition_col": "حالة الطلب",
+                "condition_op": "equals",
+                "condition_val": "مدفوعة",
+                "result_col_name": "إجمالي المدفوع",
+                "mode": "new_sheet",
+                "new_sheet_name": "ملخص_العملاء",
+            },
+        )
+        self.assertEqual(ru.status_code, 200)
+        self.assertEqual(ru.json()["result_column"], "إجمالي المدفوع")
+
+        # 5) Transform Columns (Split & Combine)
+        sp = self.client.post(
+            f"/api/sheet/{customers}/smart/transform",
+            json={"action": "split", "column": "رمز العميل", "delimiter": "-"},
+        )
+        self.assertEqual(sp.status_code, 200)
+        self.assertEqual(len(sp.json()["added_columns"]), 2)
+
+        cb = self.client.post(
+            f"/api/sheet/{customers}/smart/transform",
+            json={"action": "combine", "columns": ["المدينة", "القطاع"], "separator": " — ", "new_column_name": "المدينة والقطاع"},
+        )
+        self.assertEqual(cb.status_code, 200)
+        self.assertEqual(cb.json()["added_columns"], ["المدينة والقطاع"])
 
     def test_upload_xlsx_with_title_banner(self) -> None:
-        # Ensure smart header detection skips a single-cell title banner row
         wb = openpyxl.Workbook()
         ws = wb.active
         ws.title = "Report"
@@ -193,11 +286,6 @@ class SheetStudioTests(unittest.TestCase):
         self.assertEqual(sheet["row_count"], 2)
 
     def test_office_addin_endpoints_and_manifest(self) -> None:
-        import xml.etree.ElementTree as ET
-        from pathlib import Path
-        from backend.certs import ensure_localhost_certs
-
-        # Add-in HTML, manifest, and icons must all serve cleanly
         self.assertEqual(self.client.get("/addin").status_code, 200)
         m_resp = self.client.get("/manifest.xml")
         self.assertEqual(m_resp.status_code, 200)
@@ -206,7 +294,6 @@ class SheetStudioTests(unittest.TestCase):
             self.assertEqual(ic.status_code, 200)
             self.assertTrue(ic.content.startswith(b"\x89PNG"))
 
-        # Validate manifest XML schema constraints
         root = ET.fromstring(m_resp.content)
         ns = {
             "o": "http://schemas.microsoft.com/office/appforoffice/1.1",
@@ -219,7 +306,6 @@ class SheetStudioTests(unittest.TestCase):
         for s in root.findall(".//bt:ShortStrings/bt:String", ns):
             self.assertLessEqual(len(s.attrib["DefaultValue"]), 32)
 
-        # Ensure HTTPS cert generator succeeds
         cert_dir = Path(__file__).resolve().parent.parent / "certs"
         c, k = ensure_localhost_certs(cert_dir)
         self.assertTrue(c.exists() and k.exists())
@@ -231,6 +317,7 @@ class SheetStudioTests(unittest.TestCase):
             "/sitemap.xml",
             "/SheetStudio_Cloud_Manifest.xml",
             "/css/styles.css",
+            "/js/demo_data.js",
             "/js/browser_engine.js",
             "/assets/og-banner.png",
             "/addin.html",

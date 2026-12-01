@@ -29,6 +29,10 @@ Managing multi-sheet Excel workbooks across **OneDrive**, **SharePoint**, and lo
 | **Auto-Read All Worksheets** (Smart header & type detection) | ✅ | ✅ (Live active workbook sync) |
 | **Dedicated Page Per Sheet** + Workbook Overview Dashboard | ✅ | ✅ (Follows active Excel sheet) |
 | **Full CRUD** (Add, Inline Double-Click Edit, Duplicate, Bulk Delete) | ✅ | ✅ (Writes directly to Excel cells!) |
+| **Smart Cross-Sheet Lookup (`XLOOKUP / VLOOKUP` Wizard)** into New Sheet or In-Place | ✅ | ✅ (Generates merged Excel sheet!) |
+| **Smart `FILTER` to New Sheet** (`AND/OR`, `between`, `in_list`, custom sort) | ✅ | ✅ |
+| **Cross-Sheet Bank/Invoice Reconciliation (`Compare & Diff`)** | ✅ | ✅ |
+| **Conditional Cross-Sheet Rollup (`SUMIFS / COUNTIFS` Wizard)** & Split/Combine | ✅ | ✅ |
 | **Jump to Row in Excel** (`↗` highlight exact row) | — | ✅ |
 | **Computed Formula Columns** (`[Qty] * [Unit Price]`) | ✅ | ✅ (Writes native `=F2*G2` formulas!) |
 | **Advanced Multi-Condition Filters, Search & Smart Sort** | ✅ | ✅ |

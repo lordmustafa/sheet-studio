@@ -28,6 +28,7 @@
       delSheetTip: "حذف الشيت",
       searchPh: "ابحث في كل أعمدة الشيت...",
       addRowBtn: "+ سجل",
+      lookupBtn: "⚡ ربط Lookup",
       addColBtn: "+ عمود / معادلة",
       filterBtn: "تصفية",
       cleanBtn: "تنظيف",
@@ -82,6 +83,7 @@
       delSheetTip: "Delete Sheet",
       searchPh: "Search across all columns...",
       addRowBtn: "+ Row",
+      lookupBtn: "⚡ Lookup",
       addColBtn: "+ Col / Formula",
       filterBtn: "Filter",
       cleanBtn: "Clean",
@@ -168,6 +170,8 @@
   function toNum(val) {
     if (val === null || val === undefined || typeof val === "boolean" || val === "") return null;
     if (typeof val === "number") return Number.isFinite(val) ? val : null;
+    const rawStr = String(val).trim();
+    if (/^0\d+$/.test(rawStr)) return null;
     const cleaned = String(val)
       .replace(/[,٬$€£]/g, "")
       .replace(/[٠-٩]/g, (d) => "٠١٢٣٤٥٦٧٨٩".indexOf(d))
@@ -922,15 +926,38 @@
     return m[op] || op;
   }
 
+  function formatBadgeCell(val, isNum) {
+    if (isNum) return esc(Number(toNum(val)).toLocaleString("en-US", { maximumFractionDigits: 4 }));
+    const s = String(val ?? "").trim();
+    if (!s) return "";
+    const low = s.toLowerCase();
+    if (["مدفوعة", "متطابق", "نشط", "متوفر", "معتمد", "ممتاز", "تحصيل مطابق"].includes(low)) {
+      return `<span class="status-badge ok">${esc(s)}</span>`;
+    }
+    if (["قيد الانتظار", "قيد المراجعة", "في إجازة", "منخفض", "ذهبي", "جيد جداً", "يحتاج متابعة", "اختلاف في القيمة"].includes(low)) {
+      return `<span class="status-badge warn">${esc(s)}</span>`;
+    }
+    if (["متأخرة", "ملغاة", "نفد", "غير مسجل"].includes(low) || low.startsWith("موجود في (")) {
+      return `<span class="status-badge err">${esc(s)}</span>`;
+    }
+    if (["vip", "جديد", "فضي"].includes(low)) {
+      return `<span class="status-badge info">${esc(s)}</span>`;
+    }
+    return esc(s);
+  }
+
   function renderDataTab(sheet) {
     const ui = getUi(sheet.name);
     $("addinSearchInput").value = ui.search;
 
-    // Filter chips
+    const filtered = computeFilteredRows(sheet, ui);
+
+    // Filter chips + 1-click Save Filtered to New Sheet
     const fBar = $("addinActiveFilters");
     const fBadge = $("addinFilterBadge");
-    if (ui.filters.length) {
-      fBadge.classList.remove("hidden");
+    const hasSearch = Boolean((ui.search || "").trim());
+    if (ui.filters.length || hasSearch) {
+      fBadge.classList.toggle("hidden", !ui.filters.length);
       fBadge.textContent = String(ui.filters.length);
       fBar.classList.remove("hidden");
       fBar.innerHTML = "";
@@ -946,12 +973,38 @@
         });
         fBar.appendChild(chip);
       });
+
+      const extractBtn = document.createElement("button");
+      extractBtn.type = "button";
+      extractBtn.className = "btn btn-primary btn-sm";
+      extractBtn.style.height = "25px";
+      extractBtn.style.fontSize = "11px";
+      extractBtn.textContent = msg("حفظ كشيت جديد ↗", "Save as Sheet ↗");
+      extractBtn.addEventListener("click", () => {
+        openPrompt(
+          msg("استخراج النتائج في شيت Excel جديد", "Extract Filtered Rows to New Sheet"),
+          msg("اسم الشيت الجديد:", "New sheet name:"),
+          msg(`تصفية_${sheet.name}`, `Filtered_${sheet.name}`),
+          async (newName) => {
+            const matrix = filtered.map((r) => sheet.columns.map((c) => r.values[c] ?? ""));
+            if (state.isExcelHost) {
+              await writeReportSheetToExcel(newName, sheet.columns, matrix);
+            } else {
+              const grid = [sheet.columns, ...matrix];
+              state.sheets.push(parseGridToSheet(newName, grid, 0, 0));
+              renderSheetStrip();
+              openSheet(newName, "data", false);
+              showToast(msg(`تم إنشاء الشيت «${newName}» (${matrix.length} سجل)!`, `Created '${newName}' (${matrix.length} rows)!`));
+            }
+          }
+        );
+      });
+      fBar.appendChild(extractBtn);
     } else {
       fBadge.classList.add("hidden");
       fBar.classList.add("hidden");
     }
 
-    const filtered = computeFilteredRows(sheet, ui);
     const totalPages = Math.max(1, Math.ceil(filtered.length / ui.pageSize));
     if (ui.page > totalPages) ui.page = totalPages;
     const start = (ui.page - 1) * ui.pageSize;
@@ -1008,8 +1061,8 @@
         sheet.columns.forEach((c) => {
           const val = row.values[c];
           const isNum = sheet.columnTypes[c] === "number" && toNum(val) !== null;
-          const display = isNum ? Number(toNum(val)).toLocaleString("en-US", { maximumFractionDigits: 4 }) : String(val ?? "");
-          html += `<td class="editable-cell ${isNum ? "num-cell" : ""}" data-col="${esc(c)}" title="${esc(String(val ?? ""))}">${esc(display)}</td>`;
+          const cellHtml = formatBadgeCell(val, isNum);
+          html += `<td class="editable-cell ${isNum ? "num-cell" : ""}" data-col="${esc(c)}" title="${esc(String(val ?? ""))}">${cellHtml}</td>`;
         });
         html += `
           <td class="addin-sticky-act" style="text-align:center;">
@@ -1491,6 +1544,104 @@
     });
   }
 
+  function openAddinLookupModal(sheet) {
+    const others = state.sheets.filter((s) => s.name !== sheet.name);
+    const targets = others.length ? others : state.sheets;
+    const srcOpts = sheet.columns.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join("");
+    const tgtSheetOpts = targets.map((s) => `<option value="${esc(s.name)}">${esc(s.name)} (${s.rows.length})</option>`).join("");
+
+    openModal({
+      title: msg("ربط Lookup ذكي في شيت Excel جديد", "Smart Cross-Sheet Lookup into New Sheet"),
+      bodyHtml: `
+        <div class="form-group">
+          <label>${msg(`عمود المفتاح في (${sheet.name})`, `Match Key in (${sheet.name})`)}</label>
+          <select id="alSrcKey" class="input">${srcOpts}</select>
+        </div>
+        <div class="form-group">
+          <label>${msg("الشيت المرجعي للبحث فيه", "Lookup Target Sheet")}</label>
+          <select id="alTgtSheet" class="input">${tgtSheetOpts}</select>
+        </div>
+        <div class="form-group">
+          <label>${msg("عمود المطابقة في الشيت المرجعي", "Target Match Key")}</label>
+          <select id="alTgtKey" class="input"></select>
+        </div>
+        <div class="form-group">
+          <label>${msg("الأعمدة المراد جلبها:", "Columns to Pull:")}</label>
+          <div id="alPullBox" class="check-pills-grid"></div>
+        </div>
+        <div class="form-group">
+          <label>${msg("اسم الشيت المدمج الجديد", "New Merged Sheet Name")}</label>
+          <input id="alNewName" class="input" />
+        </div>
+      `,
+      onMount: (body) => {
+        function syncTgt() {
+          const tgt = state.sheets.find((s) => s.name === body.querySelector("#alTgtSheet").value) || targets[0];
+          const kSel = body.querySelector("#alTgtKey");
+          kSel.innerHTML = tgt.columns.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join("");
+          const shared = tgt.columns.find((c) => sheet.columns.includes(c));
+          if (shared) {
+            body.querySelector("#alSrcKey").value = shared;
+            kSel.value = shared;
+          }
+          const chosen = kSel.value;
+          body.querySelector("#alPullBox").innerHTML = tgt.columns
+            .filter((c) => c !== chosen)
+            .map(
+              (c, i) => `<label class="check-pill"><input type="checkbox" class="al-chk" value="${esc(c)}" ${i < 3 ? "checked" : ""} /><span>${esc(c)}</span></label>`
+            )
+            .join("");
+          body.querySelector("#alNewName").value = `${sheet.name}_${tgt.name}`.slice(0, 26);
+        }
+        body.querySelector("#alTgtSheet").addEventListener("change", syncTgt);
+        syncTgt();
+      },
+      buttons: [
+        { label: msg("إلغاء", "Cancel"), onClick: (c) => c() },
+        {
+          label: msg("تنفيذ الربط بشيت جديد", "Create Merged Sheet"),
+          variant: "btn-primary",
+          onClick: async (close) => {
+            const srcKey = $("alSrcKey").value;
+            const tgt = state.sheets.find((s) => s.name === $("alTgtSheet").value);
+            const tgtKey = $("alTgtKey").value;
+            const pullCols = Array.from($("modalBody").querySelectorAll(".al-chk:checked")).map((c) => c.value);
+            const outName = ($("alNewName").value || `${sheet.name}_Lookup`).trim();
+            if (!tgt || !pullCols.length) return showToast(msg("اختر عموداً واحداً على الأقل", "Select at least 1 column"), "warn");
+
+            const lmap = new Map();
+            tgt.rows.forEach((r) => {
+              const k = String(r.values[tgtKey] ?? "").trim().toLowerCase();
+              if (k && !lmap.has(k)) lmap.set(k, r.values);
+            });
+            const existing = new Set(sheet.columns);
+            const outPullNames = pullCols.map((c) => (existing.has(c) ? `${c} (${tgt.name})` : c));
+            const headers = [...sheet.columns, ...outPullNames];
+            let matched = 0;
+            const matrix = sheet.rows.map((r) => {
+              const k = String(r.values[srcKey] ?? "").trim().toLowerCase();
+              const hit = lmap.get(k);
+              if (hit) matched += 1;
+              return [
+                ...sheet.columns.map((c) => r.values[c] ?? ""),
+                ...pullCols.map((c) => (hit ? hit[c] ?? "" : msg("غير موجود", "Not Found"))),
+              ];
+            });
+            close();
+            if (state.isExcelHost) {
+              await writeReportSheetToExcel(outName, headers, matrix);
+            } else {
+              state.sheets.push(parseGridToSheet(outName, [headers, ...matrix], 0, 0));
+              renderSheetStrip();
+              openSheet(outName, "data", false);
+              showToast(msg(`تم إنشاء «${outName}» ومطابقة ${matched} سجل!`, `Created '${outName}' (${matched} matched)!`));
+            }
+          },
+        },
+      ],
+    });
+  }
+
   function openCreateSheetModal() {
     openModal({
       title: msg("إنشاء شيت جديد في Excel", "Create New Excel Sheet"),
@@ -1598,6 +1749,12 @@
     });
 
     $("addinAddRowBtn").addEventListener("click", () => { const sh = getActiveSheet(); if (sh) openRowModal(sh, null); });
+    if ($("addinLookupBtn")) {
+      $("addinLookupBtn").addEventListener("click", () => {
+        const sh = getActiveSheet();
+        if (sh) openAddinLookupModal(sh);
+      });
+    }
     $("addinAddColBtn").addEventListener("click", () => { const sh = getActiveSheet(); if (sh) openAddColModal(sh); });
     $("addinFilterBtn").addEventListener("click", () => { const sh = getActiveSheet(); if (sh) openFilterModal(sh); });
     $("addinCleanBtn").addEventListener("click", () => { const sh = getActiveSheet(); if (sh) openCleanModal(sh); });

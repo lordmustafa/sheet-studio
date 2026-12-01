@@ -140,6 +140,7 @@
     localStorage.setItem("ep_lang", state.lang);
     $("langToggleBtn").textContent = state.lang === "ar" ? "EN" : "ع";
     if ($("guideBtnLabel")) $("guideBtnLabel").textContent = state.lang === "ar" ? "كيف أستخدمه؟" : "How to Use";
+    if ($("lookupShortcutLabel")) $("lookupShortcutLabel").textContent = state.lang === "ar" ? "ربط Lookup" : "Smart Lookup";
     if ($("heroAddinLabel")) $("heroAddinLabel").textContent = state.lang === "ar" ? "تشغيل داخل برنامج Excel نفسه" : "Use Inside Microsoft Excel";
     if ($("dropzoneTitle")) $("dropzoneTitle").textContent = state.lang === "ar" ? "أفلت ملف الإكسل هنا لقراءة كل الشيتات فوراً!" : "Drop your Excel file here to read all sheets!";
     if ($("dropzoneSub")) $("dropzoneSub").textContent = state.lang === "ar" ? "يدعم .xlsx و .xlsm و .xls و .csv بدون أي إعدادات" : "Supports .xlsx, .xlsm, .xls, and .csv with zero setup";
@@ -165,6 +166,7 @@
           $("sheetStatsBadge").textContent = `${meta.row_count} ${t("rowsUnit")} × ${meta.col_count} ${t("colsUnit")}`;
         }
         if (state.activeTab === "data") fetchAndRenderSheetTable();
+        else if (state.activeTab === "smart") renderSmartToolsTab();
         else if (state.activeTab === "analytics") loadAndRenderAnalytics();
         else if (state.activeTab === "pivot") runPivot();
         else if (state.activeTab === "charts") renderStudioChart();
@@ -179,6 +181,7 @@
       state.sheetState[sheetName] = {
         search: "",
         filters: [],
+        filterLogic: "and",
         sortBy: null,
         sortDir: "asc",
         page: 1,
@@ -503,7 +506,142 @@
       cards.appendChild(card);
     });
 
+    renderOverviewRecipes();
     setTimeout(renderOverviewChart, 40);
+  }
+
+  function buildDemoRecipesHtml(ar) {
+    const wb = state.workbook;
+    if (!wb || !wb.sheets) return "";
+    const names = new Set(wb.sheets.map((s) => s.name));
+    const hasDemoRelational = names.has("الطلبات") && names.has("العملاء") && names.has("كشف البنك للمطابقة");
+    if (!hasDemoRelational) return "";
+
+    return `
+      <div class="recipes-banner-head">
+        <div>
+          <h3>⚡ ${ar ? "جرّب العمليات المتقدمة بضغطة زر واحدة (بديل معادلات إكسل المعقدة!)" : "1-Click Smart Excel Workflows (Zero Formulas!)"}</h3>
+          <span class="muted-text">${ar ? "اضغط على أي سيناريو أدناه لتنفيذه فوراً وتوليد شيت النتائج أمامك:" : "Click any workflow card below to execute it live and inspect the generated sheet:"}</span>
+        </div>
+      </div>
+      <div class="recipes-grid">
+        <button type="button" class="recipe-card" data-recipe="lookup_orders_customers">
+          <span class="recipe-card-title">🔗 ${ar ? "ربط Lookup ذكي بشيت جديد" : "Smart XLOOKUP into New Sheet"}</span>
+          <span class="recipe-card-desc">${ar ? "يربط شيت «الطلبات» مع «العملاء» تلقائياً عبر رمز العميل ويجلب (اسم العميل + التصنيف + رقم الهاتف) في شيت مدمج جديد!" : "Joins 'الطلبات' with 'العملاء' by Customer ID and pulls Name, Tier & Phone into a new merged sheet!"}</span>
+        </button>
+        <button type="button" class="recipe-card" data-recipe="reconcile_orders_bank">
+          <span class="recipe-card-title">⚖️ ${ar ? "مطابقة الفواتير مع كشف البنك" : "Bank Statement Reconciliation"}</span>
+          <span class="recipe-card-desc">${ar ? "يقارن «الطلبات» مع «كشف البنك للمطابقة» ويكشف تلقائياً الفواتير غير المحصلة وفروقات العمولات والمبالغ بشيت مستقل!" : "Compares Orders vs Bank Statement and flags missing invoices and exact amount discrepancies (Δ)!"}</span>
+        </button>
+        <button type="button" class="recipe-card" data-recipe="rollup_customer_sales">
+          <span class="recipe-card-title">∑ ${ar ? "ملخص SUMIFS تلقائي للعملاء" : "Auto SUMIFS Customer Rollup"}</span>
+          <span class="recipe-card-desc">${ar ? "يحسب إجمالي المبيعات المدفوعة لكل عميل من شيت «الطلبات» ويولّد شيت تقرير مبيعات العملاء بضغطة زر!" : "Calculates total paid revenue per customer from Orders into a new Customer Sales sheet!"}</span>
+        </button>
+        <button type="button" class="recipe-card" data-recipe="filter_vip_overdue">
+          <span class="recipe-card-title">🎯 ${ar ? "استخراج شيت الفواتير المتأخرة" : "Extract Overdue Invoices Sheet"}</span>
+          <span class="recipe-card-desc">${ar ? "يستخرج كل الطلبات المتأخرة أو التي تتجاوز 3,000 مرتبة تنازلياً في شيت متابعة مستقل فوراً!" : "Extracts all overdue/high-value orders sorted descending into a dedicated follow-up sheet!"}</span>
+        </button>
+      </div>
+    `;
+  }
+
+  function bindRecipeButtons(container) {
+    if (!container) return;
+    container.querySelectorAll("[data-recipe]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const kind = btn.dataset.recipe;
+        const ar = state.lang === "ar";
+        try {
+          if (kind === "lookup_orders_customers") {
+            const res = await api(`/api/sheet/${encodeURIComponent("الطلبات")}/smart/lookup`, {
+              method: "POST",
+              body: {
+                source_key: "رمز العميل",
+                target_sheet: "العملاء",
+                target_key: "رمز العميل",
+                pull_columns: ["اسم العميل", "تصنيف العميل", "رقم الهاتف"],
+                not_found_value: "غير مسجل",
+                mode: "new_sheet",
+                new_sheet_name: "الطلبات_مع_العملاء",
+              },
+            });
+            state.workbook = res.workbook;
+            showToast(ar ? `تم إنشاء الشيت «${res.target_sheet_name}» ومطابقة ${res.matched_rows} سجل بنجاح!` : `Created '${res.target_sheet_name}' (${res.matched_rows} matched)!`);
+            openSheetPage(res.target_sheet_name, "data");
+          } else if (kind === "reconcile_orders_bank") {
+            const res = await api("/api/smart/compare-sheets", {
+              method: "POST",
+              body: {
+                sheet_a: "الطلبات",
+                key_a: "رقم الطلب",
+                val_a: "صافي المبلغ",
+                sheet_b: "كشف البنك للمطابقة",
+                key_b: "رقم الطلب",
+                val_b: "المبلغ بالبنك",
+                only_differences: true,
+                new_sheet_name: "فروقات_البنك_والطلبات",
+              },
+            });
+            state.workbook = res.workbook;
+            showToast(
+              ar
+                ? `تم كشف ${res.mismatches} فروقات بالمبلغ، ${res.only_in_a} غير محصلة بالبنك، و ${res.only_in_b} بالبنك فقط!`
+                : `Found ${res.mismatches} value mismatches, ${res.only_in_a} missing in bank, ${res.only_in_b} bank-only!`
+            );
+            openSheetPage(res.new_sheet_name, "data");
+          } else if (kind === "rollup_customer_sales") {
+            const res = await api(`/api/sheet/${encodeURIComponent("العملاء")}/smart/rollup`, {
+              method: "POST",
+              body: {
+                source_key: "رمز العميل",
+                detail_sheet: "الطلبات",
+                detail_key: "رمز العميل",
+                agg: "sum",
+                value_col: "صافي المبلغ",
+                condition_col: "حالة الطلب",
+                condition_op: "equals",
+                condition_val: "مدفوعة",
+                result_col_name: "إجمالي المبيعات المدفوعة",
+                mode: "new_sheet",
+                new_sheet_name: "مبيعات_العملاء_المدفوعة",
+              },
+            });
+            state.workbook = res.workbook;
+            showToast(ar ? `تم توليد شيت «${res.target_sheet_name}» بنجاح!` : `Generated '${res.target_sheet_name}'!`);
+            openSheetPage(res.target_sheet_name, "data");
+          } else if (kind === "filter_vip_overdue") {
+            const res = await api(`/api/sheet/${encodeURIComponent("الطلبات")}/smart/filter-to-sheet`, {
+              method: "POST",
+              body: {
+                filters: [{ column: "حالة الطلب", op: "equals", value: "متأخرة" }],
+                filter_logic: "and",
+                sort_by: "صافي المبلغ",
+                sort_dir: "desc",
+                new_sheet_name: "الطلبات_المتأخرة_للمتابعة",
+              },
+            });
+            state.workbook = res.workbook;
+            showToast(ar ? `تم استخراج ${res.extracted_rows} طلب متأخر في شيت «${res.new_sheet_name}»!` : `Extracted ${res.extracted_rows} rows into '${res.new_sheet_name}'!`);
+            openSheetPage(res.new_sheet_name, "data");
+          }
+        } catch (err) {
+          showToast(err.message, "error");
+        }
+      });
+    });
+  }
+
+  function renderOverviewRecipes() {
+    const box = $("overviewRecipesBox");
+    if (!box) return;
+    const html = buildDemoRecipesHtml(state.lang === "ar");
+    if (!html) {
+      box.classList.add("hidden");
+      return;
+    }
+    box.classList.remove("hidden");
+    box.innerHTML = html;
+    bindRecipeButtons(box);
   }
 
   function renderOverviewChart() {
@@ -544,11 +682,13 @@
       b.classList.toggle("active", b.dataset.tab === tabName);
     });
     $("tabData").classList.toggle("hidden", tabName !== "data");
+    if ($("tabSmart")) $("tabSmart").classList.toggle("hidden", tabName !== "smart");
     $("tabAnalytics").classList.toggle("hidden", tabName !== "analytics");
     $("tabPivot").classList.toggle("hidden", tabName !== "pivot");
     $("tabCharts").classList.toggle("hidden", tabName !== "charts");
 
     if (tabName === "data") fetchAndRenderSheetTable();
+    else if (tabName === "smart") renderSmartToolsTab();
     else if (tabName === "analytics") loadAndRenderAnalytics();
     else if (tabName === "pivot") setupPivotControls();
     else if (tabName === "charts") setupChartControls();
@@ -567,6 +707,7 @@
         body: {
           search: st.search,
           filters: st.filters,
+          filter_logic: st.filterLogic || "and",
           sort_by: st.sortBy,
           sort_dir: st.sortDir,
           page: st.page,
@@ -595,6 +736,8 @@
     const map = {
       contains: state.lang === "ar" ? "يحتوي" : "contains",
       not_contains: state.lang === "ar" ? "لا يحتوي" : "!contains",
+      in_list: state.lang === "ar" ? "ضمن" : "in",
+      between: state.lang === "ar" ? "بين" : "between",
       equals: "=",
       not_equals: "≠",
       gt: ">",
@@ -610,20 +753,41 @@
   function renderActiveFiltersBar(st) {
     const bar = $("activeFiltersBar");
     const badge = $("filterCountBadge");
-    if (!st.filters.length) {
+    const hasSearch = Boolean((st.search || "").trim());
+    if (!st.filters.length && !hasSearch) {
       bar.classList.add("hidden");
       badge.classList.add("hidden");
       return;
     }
-    badge.classList.remove("hidden");
+    badge.classList.toggle("hidden", !st.filters.length);
     badge.textContent = String(st.filters.length);
     bar.classList.remove("hidden");
     bar.innerHTML = "";
+
+    if (st.filters.length >= 2) {
+      const logicBtn = document.createElement("button");
+      logicBtn.type = "button";
+      logicBtn.className = "btn btn-ghost btn-sm";
+      logicBtn.style.height = "26px";
+      logicBtn.style.fontSize = "11.5px";
+      const isOr = (st.filterLogic || "and") === "or";
+      logicBtn.textContent = isOr
+        ? (state.lang === "ar" ? "المنطق: أي شرط (OR)" : "Match: ANY (OR)")
+        : (state.lang === "ar" ? "المنطق: كل الشروط (AND)" : "Match: ALL (AND)");
+      logicBtn.addEventListener("click", () => {
+        st.filterLogic = isOr ? "and" : "or";
+        st.page = 1;
+        fetchAndRenderSheetTable();
+      });
+      bar.appendChild(logicBtn);
+    }
+
     st.filters.forEach((f, idx) => {
       const chip = document.createElement("span");
       chip.className = "filter-chip";
       const hasVal = f.op !== "empty" && f.op !== "not_empty";
-      const valHtml = hasVal ? ` <bdi>${escapeHtml(f.value ?? "")}</bdi>` : "";
+      const valStr = f.op === "between" ? `${f.value ?? ""} .. ${f.value2 ?? ""}` : `${f.value ?? ""}`;
+      const valHtml = hasVal ? ` <bdi>${escapeHtml(valStr)}</bdi>` : "";
       chip.innerHTML = `<span><bdi>${escapeHtml(f.column)}</bdi> <bdi>${escapeHtml(formatFilterOp(f.op))}</bdi>${valHtml}</span><button type="button" aria-label="Remove filter">×</button>`;
       chip.querySelector("button").addEventListener("click", () => {
         st.filters.splice(idx, 1);
@@ -632,6 +796,46 @@
       });
       bar.appendChild(chip);
     });
+
+    // 1-Click Extract Current Filtered View as a Brand-New Sheet!
+    const saveSheetBtn = document.createElement("button");
+    saveSheetBtn.type = "button";
+    saveSheetBtn.className = "btn btn-primary btn-sm";
+    saveSheetBtn.style.height = "27px";
+    saveSheetBtn.style.fontSize = "11.5px";
+    saveSheetBtn.textContent = state.lang === "ar" ? "حفظ النتائج كشيت جديد ↗" : "Save Filtered as New Sheet ↗";
+    saveSheetBtn.addEventListener("click", () => {
+      openPromptModal({
+        title: state.lang === "ar" ? "استخراج النتائج المفلترة في شيت جديد" : "Extract Filtered Results to New Sheet",
+        label: state.lang === "ar" ? "اسم الشيت الجديد:" : "New sheet name:",
+        initialValue: state.lang === "ar" ? `تصفية_${state.activeSheet}` : `Filtered_${state.activeSheet}`,
+        onSubmit: async (newSheetName) => {
+          try {
+            const res = await api(`/api/sheet/${encodeURIComponent(state.activeSheet)}/smart/filter-to-sheet`, {
+              method: "POST",
+              body: {
+                search: st.search,
+                filters: st.filters,
+                filter_logic: st.filterLogic || "and",
+                sort_by: st.sortBy,
+                sort_dir: st.sortDir,
+                new_sheet_name: newSheetName,
+              },
+            });
+            state.workbook = res.workbook;
+            showToast(
+              state.lang === "ar"
+                ? `تم استخراج ${res.extracted_rows} سجل في الشيت الجديد «${res.new_sheet_name}»!`
+                : `Extracted ${res.extracted_rows} row(s) into '${res.new_sheet_name}'!`
+            );
+            openSheetPage(res.new_sheet_name, "data");
+          } catch (err) {
+            showToast(err.message, "error");
+          }
+        },
+      });
+    });
+    bar.appendChild(saveSheetBtn);
   }
 
   function updateBulkBar(st) {
@@ -643,6 +847,27 @@
       bar.classList.remove("hidden");
       $("bulkSelectedText").textContent = t("selectedRowsCount", { count: cnt });
     }
+  }
+
+  function formatSmartCellHtml(rawVal, isNum) {
+    if (isNum && !Number.isNaN(Number(rawVal))) {
+      return escapeHtml(Number(rawVal).toLocaleString("en-US", { maximumFractionDigits: 4 }));
+    }
+    const s = String(rawVal ?? "").trim();
+    if (!s) return "";
+    const low = s.toLowerCase();
+    const okSet = new Set(["مدفوعة", "متطابق", "نشط", "متوفر", "معتمد", "ممتاز", "تحصيل مطابق", "paid", "matched", "active", "in stock", "approved"]);
+    const warnSet = new Set(["قيد الانتظار", "قيد المراجعة", "في إجازة", "منخفض", "ذهبي", "جيد جداً", "يحتاج متابعة", "اختلاف في القيمة", "pending", "low", "value mismatch"]);
+    const errSet = new Set(["متأخرة", "ملغاة", "نفد", "غير مسجل", "overdue", "cancelled", "out of stock", "not found"]);
+    const infoSet = new Set(["vip", "جديد", "فضي"]);
+
+    if (okSet.has(low)) return `<span class="status-badge ok">${escapeHtml(s)}</span>`;
+    if (warnSet.has(low)) return `<span class="status-badge warn">${escapeHtml(s)}</span>`;
+    if (errSet.has(low) || low.startsWith("موجود في (") || low.startsWith("only in ")) {
+      return `<span class="status-badge err">${escapeHtml(s)}</span>`;
+    }
+    if (infoSet.has(low)) return `<span class="status-badge info">${escapeHtml(s)}</span>`;
+    return escapeHtml(s);
   }
 
   function typeBadgeSymbol(ctype) {
@@ -749,10 +974,8 @@
         visibleCols.forEach((col) => {
           const val = row.values[col];
           const isNum = colTypes[col] === "number" && val !== "" && val !== null && val !== undefined;
-          const display = isNum && !Number.isNaN(Number(val))
-            ? Number(val).toLocaleString("en-US", { maximumFractionDigits: 4 })
-            : String(val ?? "");
-          html += `<td class="editable-cell ${isNum ? "num-cell" : ""}" data-row-id="${row._id}" data-col="${escapeHtml(col)}" title="${escapeHtml(String(val ?? ""))}">${escapeHtml(display)}</td>`;
+          const cellInner = formatSmartCellHtml(val, isNum);
+          html += `<td class="editable-cell ${isNum ? "num-cell" : ""}" data-row-id="${row._id}" data-col="${escapeHtml(col)}" title="${escapeHtml(String(val ?? ""))}">${cellInner}</td>`;
         });
 
         html += `
@@ -1024,46 +1247,62 @@
     const meta = getSheetMeta(state.activeSheet);
     const st = getSheetState(state.activeSheet);
     if (!meta) return;
+    const ar = state.lang === "ar";
 
     const colOptions = meta.columns.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("");
     openModal({
-      title: state.lang === "ar" ? "إضافة شرط تصفية متقدم" : "Add Advanced Filter",
+      title: ar ? "تصفية ذكية (أو استخراج في شيت جديد)" : "Smart Filter (& Extract to New Sheet)",
       bodyHtml: `
         <div class="form-group">
           <label>${t("colName")}</label>
           <select id="fltCol" class="input">${colOptions}</select>
         </div>
         <div class="form-group">
-          <label>${state.lang === "ar" ? "الشرط" : "Condition"}</label>
+          <label>${ar ? "الشرط" : "Condition"}</label>
           <select id="fltOp" class="input">
-            <option value="contains">${state.lang === "ar" ? "يحتوي على (Contains)" : "Contains"}</option>
-            <option value="not_contains">${state.lang === "ar" ? "لا يحتوي على" : "Does not contain"}</option>
-            <option value="equals">${state.lang === "ar" ? "يساوي (=)" : "Equals (=)"}</option>
-            <option value="not_equals">${state.lang === "ar" ? "لا يساوي (≠)" : "Not equals (≠)"}</option>
-            <option value="gt">${state.lang === "ar" ? "أكبر من (>)" : "Greater than (>)"}</option>
-            <option value="gte">${state.lang === "ar" ? "أكبر أو يساوي (≥)" : "Greater or equal (≥)"}</option>
-            <option value="lt">${state.lang === "ar" ? "أصغر من (<)" : "Less than (<)"}</option>
-            <option value="lte">${state.lang === "ar" ? "أصغر أو يساوي (≤)" : "Less or equal (≤)"}</option>
-            <option value="empty">${state.lang === "ar" ? "فارغ (Empty)" : "Is empty"}</option>
-            <option value="not_empty">${state.lang === "ar" ? "غير فارغ (Not Empty)" : "Is not empty"}</option>
+            <option value="contains">${ar ? "يحتوي على (Contains)" : "Contains"}</option>
+            <option value="not_contains">${ar ? "لا يحتوي على" : "Does not contain"}</option>
+            <option value="equals">${ar ? "يساوي (=)" : "Equals (=)"}</option>
+            <option value="not_equals">${ar ? "لا يساوي (≠)" : "Not equals (≠)"}</option>
+            <option value="in_list">${ar ? "ضمن قائمة قيم مفصولة بفاصلة (بغداد, أربيل)" : "In comma-separated list (A, B, C)"}</option>
+            <option value="between">${ar ? "بين قيمتين (من .. إلى)" : "Between two values (Min .. Max)"}</option>
+            <option value="gt">${ar ? "أكبر من (>)" : "Greater than (>)"}</option>
+            <option value="gte">${ar ? "أكبر أو يساوي (≥)" : "Greater or equal (≥)"}</option>
+            <option value="lt">${ar ? "أصغر من (<)" : "Less than (<)"}</option>
+            <option value="lte">${ar ? "أصغر أو يساوي (≤)" : "Less or equal (≤)"}</option>
+            <option value="empty">${ar ? "فارغ (Empty)" : "Is empty"}</option>
+            <option value="not_empty">${ar ? "غير فارغ (Not Empty)" : "Is not empty"}</option>
           </select>
         </div>
         <div class="form-group" id="fltValWrap">
-          <label>${state.lang === "ar" ? "القيمة" : "Value"}</label>
+          <label>${ar ? "القيمة" : "Value"}</label>
           <input id="fltVal" class="input" placeholder="..." />
+        </div>
+        <div class="form-group hidden" id="fltVal2Wrap">
+          <label>${ar ? "القيمة الثانية (إلى)" : "Second Value (To)"}</label>
+          <input id="fltVal2" class="input" placeholder="..." />
+        </div>
+        <div class="form-group">
+          <label>${ar ? "عند وجود أكثر من شرط" : "Multiple Filters Logic"}</label>
+          <select id="fltLogic" class="input">
+            <option value="and" ${(st.filterLogic || "and") === "and" ? "selected" : ""}>${ar ? "تحقق كل الشروط معاً (AND)" : "Match ALL filters (AND)"}</option>
+            <option value="or" ${st.filterLogic === "or" ? "selected" : ""}>${ar ? "تحقق أي شرط منها (OR)" : "Match ANY filter (OR)"}</option>
+          </select>
         </div>
       `,
       onMount: (body) => {
         const opSel = body.querySelector("#fltOp");
         const valWrap = body.querySelector("#fltValWrap");
+        const val2Wrap = body.querySelector("#fltVal2Wrap");
         opSel.addEventListener("change", () => {
           const hideVal = opSel.value === "empty" || opSel.value === "not_empty";
           valWrap.classList.toggle("hidden", hideVal);
+          val2Wrap.classList.toggle("hidden", opSel.value !== "between");
         });
       },
       footerButtons: [
         {
-          label: state.lang === "ar" ? "مسح كل الفلاتر" : "Clear All",
+          label: ar ? "مسح الكل" : "Clear All",
           variant: "btn-ghost",
           onClick: (close) => {
             st.filters = [];
@@ -1073,13 +1312,46 @@
           },
         },
         {
+          label: ar ? "استخراج بشيت جديد ↗" : "Extract to New Sheet ↗",
+          variant: "btn-secondary",
+          onClick: async (close) => {
+            const column = $("fltCol").value;
+            const op = $("fltOp").value;
+            const value = $("fltVal").value;
+            const value2 = $("fltVal2").value;
+            const logic = $("fltLogic").value;
+            const combined = [...st.filters, { column, op, value, value2 }];
+            close();
+            try {
+              const res = await api(`/api/sheet/${encodeURIComponent(state.activeSheet)}/smart/filter-to-sheet`, {
+                method: "POST",
+                body: {
+                  search: st.search,
+                  filters: combined,
+                  filter_logic: logic,
+                  sort_by: st.sortBy,
+                  sort_dir: st.sortDir,
+                  new_sheet_name: ar ? `تصفية_${state.activeSheet}` : `Filtered_${state.activeSheet}`,
+                },
+              });
+              state.workbook = res.workbook;
+              showToast(ar ? `تم استخراج ${res.extracted_rows} سجل في شيت «${res.new_sheet_name}»!` : `Extracted ${res.extracted_rows} rows into '${res.new_sheet_name}'!`);
+              openSheetPage(res.new_sheet_name, "data");
+            } catch (err) {
+              showToast(err.message, "error");
+            }
+          },
+        },
+        {
           label: t("apply"),
           variant: "btn-primary",
           onClick: (close) => {
             const column = $("fltCol").value;
             const op = $("fltOp").value;
             const value = $("fltVal").value;
-            st.filters.push({ column, op, value });
+            const value2 = $("fltVal2").value;
+            st.filterLogic = $("fltLogic").value;
+            st.filters.push({ column, op, value, value2 });
             st.page = 1;
             close();
             fetchAndRenderSheetTable();
@@ -1521,6 +1793,523 @@
     }
   }
 
+  // --- TAB 5: Smart Lookup, Filter-to-Sheet, Compare, Rollup & Column Split/Combine ---
+
+  function renderSmartToolsTab() {
+    const panel = $("tabSmart");
+    const meta = getSheetMeta(state.activeSheet);
+    if (!panel || !meta || !state.workbook) return;
+    const ar = state.lang === "ar";
+    const allSheets = state.workbook.sheets || [];
+    const otherSheets = allSheets.filter((s) => s.name !== meta.name);
+    const fallbackTarget = otherSheets[0] || meta;
+
+    const srcColsOpts = meta.columns.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("");
+    const targetSheetOpts = (otherSheets.length ? otherSheets : allSheets)
+      .map((s) => `<option value="${escapeHtml(s.name)}">${escapeHtml(s.name)} (${s.row_count})</option>`)
+      .join("");
+
+    const recipesHtml = buildDemoRecipesHtml(ar);
+
+    panel.innerHTML = `
+      ${recipesHtml ? `<div id="smartTabRecipes" class="recipes-banner">${recipesHtml}</div>` : ""}
+
+      <div class="smart-grid">
+        <!-- 1) Visual VLOOKUP / XLOOKUP -->
+        <div class="smart-card">
+          <div class="smart-card-head">
+            <div class="feature-icon emerald" style="margin:0;flex-shrink:0;">🔗</div>
+            <div>
+              <h3>${ar ? "الربط الذكي بين الشيتات (بديل VLOOKUP / XLOOKUP)" : "Smart Cross-Sheet Lookup (Visual XLOOKUP)"}</h3>
+              <p>${ar ? "اجلب أي عدد من الأعمدة من شيت آخر إلى هذا الشيت أو أنشئ شيتاً مدمجاً جديداً بدون معادلات أو أخطاء #N/A!" : "Pull multiple columns from another sheet into a brand-new merged sheet or in-place — zero formulas or #N/A errors!"}</p>
+            </div>
+          </div>
+
+          <div class="form-grid-2">
+            <div class="form-group">
+              <label>${ar ? `عمود المطابقة في (${meta.name})` : `Match Key in (${meta.name})`}</label>
+              <select id="slSourceKey" class="input">${srcColsOpts}</select>
+            </div>
+            <div class="form-group">
+              <label>${ar ? "الشيت المرجعي للبحث فيه" : "Lookup Target Sheet"}</label>
+              <select id="slTargetSheet" class="input">${targetSheetOpts}</select>
+            </div>
+          </div>
+
+          <div class="form-grid-2">
+            <div class="form-group">
+              <label>${ar ? "عمود المطابقة في الشيت المرجعي" : "Target Match Key"}</label>
+              <select id="slTargetKey" class="input"></select>
+            </div>
+            <div class="form-group">
+              <label>${ar ? "عند عدم وجود تطابق اكتب:" : "If Not Found (Fallback):"}</label>
+              <input id="slFallback" class="input" value="${ar ? "غير موجود" : "Not Found"}" />
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label>${ar ? "اختر الأعمدة المراد جلبها (يمكنك اختيار أكثر من عمود!):" : "Columns to Pull (multi-select):"}</label>
+            <div id="slPullColsBox" class="check-pills-grid"></div>
+          </div>
+
+          <div class="form-grid-2">
+            <div class="form-group">
+              <label>${ar ? "مكان وضع النتيجة" : "Output Destination"}</label>
+              <select id="slMode" class="input">
+                <option value="new_sheet">${ar ? "إنشاء شيت جديد مدمج (موصى به)" : "Create New Merged Sheet (Recommended)"}</option>
+                <option value="in_place">${ar ? "إضافة كأعمدة في الشيت الحالي" : "Add Columns to Current Sheet"}</option>
+              </select>
+            </div>
+            <div class="form-group" id="slNewNameWrap">
+              <label>${ar ? "اسم الشيت الجديد" : "New Sheet Name"}</label>
+              <input id="slNewName" class="input" />
+            </div>
+          </div>
+
+          <button type="button" id="runSmartLookupBtn" class="btn btn-primary full-width">
+            ⚡ ${ar ? "تنفيذ الربط الذكي وتوليد النتيجة" : "Run Smart Lookup Now"}
+          </button>
+        </div>
+
+        <!-- 2) Smart Filter & Extract to New Sheet -->
+        <div class="smart-card">
+          <div class="smart-card-head">
+            <div class="feature-icon blue" style="margin:0;flex-shrink:0;">🎯</div>
+            <div>
+              <h3>${ar ? "استخراج شيت مفلتر ذكي (بديل معادلة FILTER)" : "Extract Filtered Sheet (Visual FILTER)"}</h3>
+              <p>${ar ? "استخرج السجلات التي تحقق شرطك مع اختيار الأعمدة والترتيب التلقائي في شيت مستقل جاهز للتصدير." : "Extract matching rows with custom columns and sorting straight into a clean standalone sheet."}</p>
+            </div>
+          </div>
+
+          <div class="form-grid-2">
+            <div class="form-group">
+              <label>${ar ? "تصفية حسب العمود" : "Filter Column"}</label>
+              <select id="sfCol" class="input">${srcColsOpts}</select>
+            </div>
+            <div class="form-group">
+              <label>${ar ? "الشرط" : "Condition"}</label>
+              <select id="sfOp" class="input">
+                <option value="equals">${ar ? "يساوي (=)" : "Equals (=)"}</option>
+                <option value="contains">${ar ? "يحتوي على" : "Contains"}</option>
+                <option value="in_list">${ar ? "ضمن قائمة (بغداد, أربيل)" : "In list (A, B)"}</option>
+                <option value="gte">${ar ? "أكبر أو يساوي (≥)" : "Greater or equal (≥)"}</option>
+                <option value="lte">${ar ? "أصغر أو يساوي (≤)" : "Less or equal (≤)"}</option>
+                <option value="not_empty">${ar ? "غير فارغ" : "Is not empty"}</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="form-grid-2">
+            <div class="form-group">
+              <label>${ar ? "القيمة المطلوبة" : "Filter Value"}</label>
+              <input id="sfVal" class="input" placeholder="${ar ? "مثال: مدفوعة أو بغداد, أربيل" : "e.g. Paid or VIP"}" />
+            </div>
+            <div class="form-group">
+              <label>${ar ? "ترتيب النتيجة حسب" : "Sort Extracted Sheet By"}</label>
+              <select id="sfSortCol" class="input">
+                <option value="">${ar ? "بدون ترتيب إضافي" : "Keep original order"}</option>
+                ${srcColsOpts}
+              </select>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label>${ar ? "اسم الشيت المستخرج الجديد" : "New Extracted Sheet Name"}</label>
+            <input id="sfNewName" class="input" value="${ar ? `مستخرج_${meta.name}` : `Extracted_${meta.name}`}" />
+          </div>
+
+          <button type="button" id="runSmartFilterSheetBtn" class="btn btn-primary full-width">
+            🎯 ${ar ? "توليد الشيت المفلتر الآن" : "Create Filtered Sheet Now"}
+          </button>
+        </div>
+
+        <!-- 3) Cross-Sheet Reconciliation / Diff -->
+        <div class="smart-card">
+          <div class="smart-card-head">
+            <div class="feature-icon purple" style="margin:0;flex-shrink:0;">⚖️</div>
+            <div>
+              <h3>${ar ? "مقارنة شيتين وكشف الفروقات (مطابقة الحسابات)" : "Compare Two Sheets & Find Discrepancies"}</h3>
+              <p>${ar ? "قارن هذا الشيت مع أي شيت آخر لكشف السجلات المفقودة واختلافات المبالغ (Δ) تلقائياً في شيت مطابقة ملون." : "Reconcile this sheet against another sheet to spot missing records and exact value differences (Δ)."}</p>
+            </div>
+          </div>
+
+          <div class="form-grid-2">
+            <div class="form-group">
+              <label>${ar ? `عمود المفتاح في (${meta.name})` : `Key in (${meta.name})`}</label>
+              <select id="scKeyA" class="input">${srcColsOpts}</select>
+            </div>
+            <div class="form-group">
+              <label>${ar ? "عمود القيمة للمقارنة (اختياري)" : "Value Column in Sheet A (optional)"}</label>
+              <select id="scValA" class="input">
+                <option value="">${ar ? "مقارنة وجود المفتاح فقط" : "Key presence only"}</option>
+                ${srcColsOpts}
+              </select>
+            </div>
+          </div>
+
+          <div class="form-grid-2">
+            <div class="form-group">
+              <label>${ar ? "الشيت الثاني للمقارنة معه" : "Second Sheet (Sheet B)"}</label>
+              <select id="scSheetB" class="input">${targetSheetOpts}</select>
+            </div>
+            <div class="form-group">
+              <label>${ar ? "عمود المفتاح في الشيت الثاني" : "Key in Sheet B"}</label>
+              <select id="scKeyB" class="input"></select>
+            </div>
+          </div>
+
+          <div class="form-grid-2">
+            <div class="form-group">
+              <label>${ar ? "عمود القيمة في الشيت الثاني" : "Value Column in Sheet B"}</label>
+              <select id="scValB" class="input"></select>
+            </div>
+            <div class="form-group" style="justify-content:center;">
+              <label class="check-pill" style="margin-top:18px;">
+                <input type="checkbox" id="scOnlyDiff" checked />
+                <span>${ar ? "إظهار الفروقات والنواقص فقط" : "Show differences & missing only"}</span>
+              </label>
+            </div>
+          </div>
+
+          <button type="button" id="runCompareSheetsBtn" class="btn btn-secondary full-width">
+            ⚖️ ${ar ? "فحص وتوليد شيت المطابقة والفروقات" : "Generate Reconciliation Sheet"}
+          </button>
+        </div>
+
+        <!-- 4) Conditional Rollup (SUMIFS / COUNTIFS) & Split/Combine -->
+        <div class="smart-card">
+          <div class="smart-card-head">
+            <div class="feature-icon emerald" style="margin:0;flex-shrink:0;">∑</div>
+            <div>
+              <h3>${ar ? "الملخص الشرطي عبر الشيتات (بديل SUMIFS / COUNTIFS)" : "Cross-Sheet Rollup (Visual SUMIFS / COUNTIFS)"}</h3>
+              <p>${ar ? "احسب مجموع أو عدد سجلات مرتبطة من شيت آخر (مثلاً مجموع طلبات كل عميل) وأضفها تلقائياً!" : "Aggregate Sum, Count, or Average of matching rows from another sheet without writing SUMIFS!"}</p>
+            </div>
+          </div>
+
+          <div class="form-grid-2">
+            <div class="form-group">
+              <label>${ar ? `المفتاح هنا (${meta.name})` : `Key in (${meta.name})`}</label>
+              <select id="srSourceKey" class="input">${srcColsOpts}</select>
+            </div>
+            <div class="form-group">
+              <label>${ar ? "شيت التفاصيل للجمع منه" : "Detail Sheet to Aggregate"}</label>
+              <select id="srDetailSheet" class="input">${targetSheetOpts}</select>
+            </div>
+          </div>
+
+          <div class="form-grid-2">
+            <div class="form-group">
+              <label>${ar ? "المفتاح المطابق في شيت التفاصيل" : "Matching Key in Detail Sheet"}</label>
+              <select id="srDetailKey" class="input"></select>
+            </div>
+            <div class="form-group">
+              <label>${ar ? "العملية الحسابية" : "Operation"}</label>
+              <select id="srAgg" class="input">
+                <option value="sum">${ar ? "المجموع (SUMIFS)" : "Sum (SUMIFS)"}</option>
+                <option value="count">${ar ? "العدد (COUNTIFS)" : "Count (COUNTIFS)"}</option>
+                <option value="avg">${ar ? "المتوسط (AVERAGEIFS)" : "Average (AVERAGEIFS)"}</option>
+                <option value="max">${ar ? "الأعلى (MAXIFS)" : "Max (MAXIFS)"}</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="form-grid-2">
+            <div class="form-group">
+              <label>${ar ? "عمود القيمة الرقمية" : "Numeric Column to Sum"}</label>
+              <select id="srValCol" class="input"></select>
+            </div>
+            <div class="form-group">
+              <label>${ar ? "اسم العمود الناتج" : "Result Column Name"}</label>
+              <input id="srOutCol" class="input" placeholder="${ar ? "مثال: إجمالي الطلبات" : "e.g. Total Orders"}" />
+            </div>
+          </div>
+
+          <div class="form-grid-2">
+            <button type="button" id="runRollupNewSheetBtn" class="btn btn-primary btn-sm">${ar ? "توليد في شيت جديد" : "Create in New Sheet"}</button>
+            <button type="button" id="runRollupInPlaceBtn" class="btn btn-secondary btn-sm">${ar ? "إضافة كعمود هنا" : "Add Column Here"}</button>
+          </div>
+
+          <div style="border-top:1px solid var(--border);padding-top:10px;margin-top:4px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+            <span class="muted-text">${ar ? "تقسيم نص عمود (Text-to-Columns) أو دمج عمودين:" : "Split or Combine Columns:"}</span>
+            <button type="button" id="openSplitCombineBtn" class="btn btn-ghost btn-sm">${ar ? "تقسيم / دمج الأعمدة" : "Split / Combine"}</button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    if ($("smartTabRecipes")) bindRecipeButtons($("smartTabRecipes"));
+
+    // --- Helper to sync dynamic target sheet columns for Lookup ---
+    function syncLookupTargetCols() {
+      const tgtMeta = getSheetMeta($("slTargetSheet").value) || fallbackTarget;
+      const srcKey = $("slSourceKey").value;
+      $("slTargetKey").innerHTML = tgtMeta.columns.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("");
+      if (tgtMeta.columns.includes(srcKey)) {
+        $("slTargetKey").value = srcKey;
+      } else {
+        const shared = tgtMeta.columns.find((c) => meta.columns.includes(c));
+        if (shared) {
+          $("slSourceKey").value = shared;
+          $("slTargetKey").value = shared;
+        }
+      }
+      const chosenKey = $("slTargetKey").value;
+      $("slPullColsBox").innerHTML = tgtMeta.columns
+        .filter((c) => c !== chosenKey)
+        .map(
+          (c, idx) => `
+          <label class="check-pill">
+            <input type="checkbox" class="sl-pull-chk" value="${escapeHtml(c)}" ${idx < 3 ? "checked" : ""} />
+            <span>${escapeHtml(c)}</span>
+          </label>`
+        )
+        .join("") || `<span class="muted-text">—</span>`;
+      $("slNewName").value = `${meta.name} + ${tgtMeta.name}`.slice(0, 28);
+    }
+
+    $("slTargetSheet").addEventListener("change", syncLookupTargetCols);
+    $("slSourceKey").addEventListener("change", syncLookupTargetCols);
+    $("slTargetKey").addEventListener("change", () => {
+      const tgtMeta = getSheetMeta($("slTargetSheet").value) || fallbackTarget;
+      const chosenKey = $("slTargetKey").value;
+      $("slPullColsBox").innerHTML = tgtMeta.columns
+        .filter((c) => c !== chosenKey)
+        .map(
+          (c, idx) => `
+          <label class="check-pill">
+            <input type="checkbox" class="sl-pull-chk" value="${escapeHtml(c)}" ${idx < 3 ? "checked" : ""} />
+            <span>${escapeHtml(c)}</span>
+          </label>`
+        )
+        .join("");
+    });
+    $("slMode").addEventListener("change", () => {
+      $("slNewNameWrap").classList.toggle("hidden", $("slMode").value !== "new_sheet");
+    });
+    syncLookupTargetCols();
+
+    $("runSmartLookupBtn").addEventListener("click", async () => {
+      const pull_columns = Array.from(panel.querySelectorAll(".sl-pull-chk:checked")).map((el) => el.value);
+      if (!pull_columns.length) {
+        return showToast(ar ? "اختر عموداً واحداً على الأقل لجلبه" : "Select at least one column to pull", "warn");
+      }
+      try {
+        const res = await api(`/api/sheet/${encodeURIComponent(meta.name)}/smart/lookup`, {
+          method: "POST",
+          body: {
+            source_key: $("slSourceKey").value,
+            target_sheet: $("slTargetSheet").value,
+            target_key: $("slTargetKey").value,
+            pull_columns,
+            not_found_value: $("slFallback").value,
+            mode: $("slMode").value,
+            new_sheet_name: $("slNewName").value.trim() || null,
+          },
+        });
+        state.workbook = res.workbook;
+        showToast(
+          ar
+            ? `تمت مطابقة ${res.matched_rows} من أصل ${res.total_rows} سجل بنجاح!`
+            : `Matched ${res.matched_rows} of ${res.total_rows} rows!`
+        );
+        openSheetPage(res.target_sheet_name, "data");
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+    });
+
+    // --- Smart Filter-to-Sheet ---
+    $("runSmartFilterSheetBtn").addEventListener("click", async () => {
+      const col = $("sfCol").value;
+      const op = $("sfOp").value;
+      const val = $("sfVal").value;
+      const sortCol = $("sfSortCol").value || null;
+      const newName = $("sfNewName").value.trim() || `Filtered_${meta.name}`;
+      try {
+        const res = await api(`/api/sheet/${encodeURIComponent(meta.name)}/smart/filter-to-sheet`, {
+          method: "POST",
+          body: {
+            filters: [{ column: col, op, value: val }],
+            filter_logic: "and",
+            sort_by: sortCol,
+            sort_dir: "desc",
+            new_sheet_name: newName,
+          },
+        });
+        state.workbook = res.workbook;
+        showToast(
+          ar
+            ? `تم استخراج ${res.extracted_rows} سجل في الشيت الجديد «${res.new_sheet_name}»!`
+            : `Extracted ${res.extracted_rows} rows into '${res.new_sheet_name}'!`
+        );
+        openSheetPage(res.new_sheet_name, "data");
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+    });
+
+    // --- Compare Two Sheets ---
+    if (meta.recommended_value_col) $("scValA").value = meta.recommended_value_col;
+    const bankSheet = otherSheets.find((s) => s.name.includes("البنك") || s.name.toLowerCase().includes("bank"));
+    if (bankSheet) $("scSheetB").value = bankSheet.name;
+
+    function syncCompareTargetCols() {
+      const sb = getSheetMeta($("scSheetB").value) || fallbackTarget;
+      $("scKeyB").innerHTML = sb.columns.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("");
+      if (sb.columns.includes($("scKeyA").value)) $("scKeyB").value = $("scKeyA").value;
+      $("scValB").innerHTML =
+        `<option value="">${ar ? "بدون مقارنة قيمة" : "None"}</option>` +
+        sb.columns.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("");
+      if (sb.recommended_value_col) $("scValB").value = sb.recommended_value_col;
+    }
+    $("scSheetB").addEventListener("change", syncCompareTargetCols);
+    $("scKeyA").addEventListener("change", syncCompareTargetCols);
+    syncCompareTargetCols();
+
+    $("runCompareSheetsBtn").addEventListener("click", async () => {
+      try {
+        const res = await api("/api/smart/compare-sheets", {
+          method: "POST",
+          body: {
+            sheet_a: meta.name,
+            key_a: $("scKeyA").value,
+            val_a: $("scValA").value || null,
+            sheet_b: $("scSheetB").value,
+            key_b: $("scKeyB").value,
+            val_b: $("scValB").value || null,
+            only_differences: $("scOnlyDiff").checked,
+          },
+        });
+        state.workbook = res.workbook;
+        showToast(
+          ar
+            ? `المطابقة اكتملت: ${res.exact_matches} متطابق، ${res.mismatches} اختلاف قيمة، ${res.only_in_a + res.only_in_b} غير موجود بالطرف الآخر!`
+            : `Compared: ${res.exact_matches} matched, ${res.mismatches} mismatches, ${res.only_in_a + res.only_in_b} missing!`
+        );
+        openSheetPage(res.new_sheet_name, "data");
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+    });
+
+    // --- Conditional Rollup (SUMIFS / COUNTIFS) ---
+    function syncRollupCols() {
+      const det = getSheetMeta($("srDetailSheet").value) || fallbackTarget;
+      $("srDetailKey").innerHTML = det.columns.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("");
+      const shared = det.columns.find((c) => meta.columns.includes(c));
+      if (shared) {
+        $("srSourceKey").value = shared;
+        $("srDetailKey").value = shared;
+      }
+      const numCols = det.numeric_columns.length ? det.numeric_columns : det.columns;
+      $("srValCol").innerHTML = numCols.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("");
+      if (det.recommended_value_col) $("srValCol").value = det.recommended_value_col;
+      $("srValCol").disabled = $("srAgg").value === "count";
+    }
+    $("srDetailSheet").addEventListener("change", syncRollupCols);
+    $("srAgg").addEventListener("change", () => {
+      $("srValCol").disabled = $("srAgg").value === "count";
+    });
+    syncRollupCols();
+
+    async function executeRollup(mode) {
+      try {
+        const res = await api(`/api/sheet/${encodeURIComponent(meta.name)}/smart/rollup`, {
+          method: "POST",
+          body: {
+            source_key: $("srSourceKey").value,
+            detail_sheet: $("srDetailSheet").value,
+            detail_key: $("srDetailKey").value,
+            agg: $("srAgg").value,
+            value_col: $("srAgg").value === "count" ? null : $("srValCol").value,
+            result_col_name: $("srOutCol").value.trim() || null,
+            mode,
+          },
+        });
+        state.workbook = res.workbook;
+        showToast(ar ? `تم حساب «${res.result_column}» بنجاح!` : `Computed '${res.result_column}'!`);
+        openSheetPage(res.target_sheet_name, "data");
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+    }
+    $("runRollupNewSheetBtn").addEventListener("click", () => executeRollup("new_sheet"));
+    $("runRollupInPlaceBtn").addEventListener("click", () => executeRollup("in_place"));
+
+    // --- Split / Combine Columns Modal ---
+    $("openSplitCombineBtn").addEventListener("click", () => {
+      const colChecks = meta.columns
+        .map(
+          (c, i) => `
+          <label class="check-pill">
+            <input type="checkbox" class="comb-col-chk" value="${escapeHtml(c)}" ${i < 2 ? "checked" : ""} />
+            <span>${escapeHtml(c)}</span>
+          </label>`
+        )
+        .join("");
+
+      openModal({
+        title: ar ? "تقسيم عمود أو دمج عدة أعمدة" : "Split or Combine Columns",
+        bodyHtml: `
+          <div class="tool-section">
+            <h4>${ar ? "1. تقسيم عمود إلى عدة أعمدة (Text to Columns)" : "1. Split Column by Delimiter"}</h4>
+            <div class="form-grid-2">
+              <select id="spCol" class="input">${srcColsOpts}</select>
+              <input id="spDelim" class="input" value="-" placeholder="${ar ? "الفاصل مثل - أو مسافة" : "Delimiter e.g. - or space"}" />
+            </div>
+            <button type="button" id="runSplitBtn" class="btn btn-primary btn-sm">${ar ? "تقسيم العمود الآن" : "Split Column"}</button>
+          </div>
+          <div class="tool-section">
+            <h4>${ar ? "2. دمج عمودين أو أكثر في عمود جديد (CONCAT)" : "2. Combine Columns"}</h4>
+            <div class="check-pills-grid">${colChecks}</div>
+            <div class="form-grid-2">
+              <input id="cbSep" class="input" value=" - " placeholder="${ar ? "الفاصل بين القيم" : "Separator"}" />
+              <input id="cbName" class="input" placeholder="${ar ? "اسم العمود المدمج الجديد" : "New column name"}" />
+            </div>
+            <button type="button" id="runCombineBtn" class="btn btn-secondary btn-sm">${ar ? "دمج الأعمدة المختارة" : "Combine Selected"}</button>
+          </div>
+        `,
+        onMount: (body, close) => {
+          body.querySelector("#runSplitBtn").addEventListener("click", async () => {
+            try {
+              const res = await api(`/api/sheet/${encodeURIComponent(meta.name)}/smart/transform`, {
+                method: "POST",
+                body: { action: "split", column: body.querySelector("#spCol").value, delimiter: body.querySelector("#spDelim").value },
+              });
+              state.workbook = res.workbook;
+              close();
+              showToast(ar ? `تم إنشاء الأعمدة: ${res.added_columns.join("، ")}` : `Created: ${res.added_columns.join(", ")}`);
+              openSheetPage(meta.name, "data");
+            } catch (err) {
+              showToast(err.message, "error");
+            }
+          });
+          body.querySelector("#runCombineBtn").addEventListener("click", async () => {
+            const cols = Array.from(body.querySelectorAll(".comb-col-chk:checked")).map((c) => c.value);
+            try {
+              const res = await api(`/api/sheet/${encodeURIComponent(meta.name)}/smart/transform`, {
+                method: "POST",
+                body: {
+                  action: "combine",
+                  columns: cols,
+                  separator: body.querySelector("#cbSep").value,
+                  new_column_name: body.querySelector("#cbName").value.trim() || null,
+                },
+              });
+              state.workbook = res.workbook;
+              close();
+              showToast(ar ? `تم إنشاء العمود «${res.added_columns[0]}»` : `Created '${res.added_columns[0]}'`);
+              openSheetPage(meta.name, "data");
+            } catch (err) {
+              showToast(err.message, "error");
+            }
+          });
+        },
+        footerButtons: [{ label: t("close"), variant: "btn-ghost", onClick: (c) => c() }],
+      });
+    });
+  }
+
   // --- Microsoft Graph Account Modal (for private OneDrive / SharePoint links) ---
 
   async function refreshGraphStatus() {
@@ -1796,6 +2585,9 @@
     // Toolbar Operations
     $("addRowBtn").addEventListener("click", () => openRowModal(null));
     $("addColumnBtn").addEventListener("click", openAddColumnModal);
+    if ($("openLookupShortcutBtn")) {
+      $("openLookupShortcutBtn").addEventListener("click", () => switchSheetTab("smart"));
+    }
     $("openFilterBtn").addEventListener("click", openFilterModal);
     $("openToolsBtn").addEventListener("click", openCleaningToolsModal);
     $("manageColsBtn").addEventListener("click", openManageColumnsModal);
