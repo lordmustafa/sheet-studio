@@ -9,6 +9,117 @@
     "#06b6d4", "#f97316", "#6366f1", "#14b8a6", "#ef4444",
   ];
 
+  const ADDIN_DICT = {
+    ar: {
+      syncTip: "مزامنة مع ملف Excel المفتوح",
+      langTip: "Switch to English",
+      themeTip: "تبديل المظهر",
+      previewBanner: "وضع المعاينة خارج Excel — حمّل ملف الإضافة وشغّله داخل إكسل بـ 3 نقرات!",
+      downloadAddinBtn: "تحميل الإضافة",
+      tabData: "العمليات",
+      tabAnalytics: "الإحصائيات",
+      tabPivot: "التجميع",
+      tabCharts: "الرسوم",
+      allSheets: "كل شيتات الملف المفتوح",
+      newSheetBtn: "+ شيت جديد",
+      rowsComparison: "مقارنة السجلات بين الشيتات",
+      renameSheetTip: "إعادة تسمية الشيت",
+      dupSheetTip: "نسخ الشيت",
+      delSheetTip: "حذف الشيت",
+      searchPh: "ابحث في كل أعمدة الشيت...",
+      addRowBtn: "+ سجل",
+      addColBtn: "+ عمود / معادلة",
+      filterBtn: "تصفية",
+      cleanBtn: "تنظيف",
+      delSelBtn: "حذف المحدد",
+      insertSummaryBtn: "إدراج تقرير الإحصائيات كشيت جديد في Excel",
+      thCol: "العمود",
+      thType: "النوع",
+      thComp: "الاكتمال",
+      thSum: "المجموع",
+      thAvg: "المتوسط",
+      thUniq: "الفريدة",
+      lblGroupBy: "تجميع حسب",
+      lblOperation: "العملية",
+      optSum: "المجموع (Sum)",
+      optAvg: "المتوسط (Avg)",
+      optCount: "العدد (Count)",
+      optMax: "الأعلى (Max)",
+      optMin: "الأدنى (Min)",
+      lblValCol: "عمود القيمة",
+      insertPivotBtn: "إدراج جدول التجميع كشيت جديد في Excel",
+      thGroup: "المجموعة",
+      thRows: "السجلات",
+      thVal: "القيمة",
+      lblChartType: "نوع الرسم",
+      optBar: "أعمدة عمودية (Bar)",
+      optHBar: "أعمدة أفقية (H-Bar)",
+      optLine: "خطي (Line)",
+      optDonut: "دائري (Donut)",
+      lblXAxis: "المحور X",
+      lblYAxis: "المحور Y",
+      insertChartBtn: "إدراج الرسم داخل Excel",
+      downloadPngBtn: "تحميل PNG",
+      type_text: "نص",
+      type_number: "رقم",
+      type_date: "تاريخ",
+    },
+    en: {
+      syncTip: "Sync with open Excel workbook",
+      langTip: "التبديل للعربية",
+      themeTip: "Toggle Dark / Light Theme",
+      previewBanner: "Preview Mode outside Excel — download the Add-in manifest to run inside Excel in 3 clicks!",
+      downloadAddinBtn: "Download Add-in",
+      tabData: "Operations",
+      tabAnalytics: "Analytics",
+      tabPivot: "Pivot",
+      tabCharts: "Charts",
+      allSheets: "All Open Workbook Sheets",
+      newSheetBtn: "+ New Sheet",
+      rowsComparison: "Rows Comparison Across Sheets",
+      renameSheetTip: "Rename Sheet",
+      dupSheetTip: "Duplicate Sheet",
+      delSheetTip: "Delete Sheet",
+      searchPh: "Search across all columns...",
+      addRowBtn: "+ Row",
+      addColBtn: "+ Col / Formula",
+      filterBtn: "Filter",
+      cleanBtn: "Clean",
+      delSelBtn: "Delete Selected",
+      insertSummaryBtn: "Insert Analytics Summary as New Excel Sheet",
+      thCol: "Column",
+      thType: "Type",
+      thComp: "Filled",
+      thSum: "Sum",
+      thAvg: "Average",
+      thUniq: "Unique",
+      lblGroupBy: "Group By",
+      lblOperation: "Operation",
+      optSum: "Sum",
+      optAvg: "Average",
+      optCount: "Count",
+      optMax: "Max",
+      optMin: "Min",
+      lblValCol: "Value Column",
+      insertPivotBtn: "Insert Pivot Table as New Excel Sheet",
+      thGroup: "Group",
+      thRows: "Rows",
+      thVal: "Value",
+      lblChartType: "Chart Type",
+      optBar: "Vertical Bar",
+      optHBar: "Horizontal Bar",
+      optLine: "Line / Area",
+      optDonut: "Donut / Pie",
+      lblXAxis: "X-Axis",
+      lblYAxis: "Y-Axis",
+      insertChartBtn: "Insert Chart in Excel",
+      downloadPngBtn: "Save PNG",
+      type_text: "text",
+      type_number: "number",
+      type_date: "date",
+    },
+  };
+
   const state = {
     isExcelHost: false,
     lang: localStorage.getItem("ep_lang") || "ar",
@@ -503,7 +614,10 @@
       if (copiedName) openSheet(copiedName, "data", false);
     } else {
       const src = getActiveSheet();
-      const copyName = `${sourceName} (Copy)`;
+      const suffix = state.lang === "ar" ? "(نسخة)" : "(Copy)";
+      let copyName = `${sourceName} ${suffix}`;
+      let n = 2;
+      while (state.sheets.some((s) => s.name === copyName)) copyName = `${sourceName} ${suffix} ${n++}`;
       const grid = [src.columns, ...src.rows.map((r) => src.columns.map((c) => r.values[c]))];
       state.sheets.push(parseGridToSheet(copyName, grid, 0, 0));
       renderSheetStrip();
@@ -794,6 +908,20 @@
     else if (state.activeTab === "charts") renderChartsTab(sheet);
   }
 
+  function formatOp(op) {
+    const m = {
+      contains: msg("يحتوي", "contains"),
+      equals: "=",
+      gt: ">",
+      gte: "≥",
+      lt: "<",
+      lte: "≤",
+      empty: msg("فارغ", "empty"),
+      not_empty: msg("غير فارغ", "not empty"),
+    };
+    return m[op] || op;
+  }
+
   function renderDataTab(sheet) {
     const ui = getUi(sheet.name);
     $("addinSearchInput").value = ui.search;
@@ -809,7 +937,8 @@
       ui.filters.forEach((f, i) => {
         const chip = document.createElement("span");
         chip.className = "filter-chip";
-        chip.innerHTML = `<span>${esc(f.column)} ${esc(f.op)} ${esc(f.value)}</span><button type="button">×</button>`;
+        const hasVal = f.op !== "empty" && f.op !== "not_empty";
+        chip.innerHTML = `<span><bdi>${esc(f.column)}</bdi> <bdi>${esc(formatOp(f.op))}</bdi>${hasVal ? ` <bdi>${esc(f.value)}</bdi>` : ""}</span><button type="button" aria-label="Remove filter">×</button>`;
         chip.querySelector("button").addEventListener("click", () => {
           ui.filters.splice(i, 1);
           ui.page = 1;
@@ -840,7 +969,7 @@
             return `<th class="sortable" data-col="${esc(c)}">${esc(c)}${arrow}</th>`;
           })
           .join("")}
-        <th style="width:86px;text-align:center;">${msg("عمليات", "Act")}</th>
+        <th class="addin-sticky-act" style="width:86px;text-align:center;">${msg("عمليات", "Act")}</th>
       </tr>
     `;
 
@@ -868,7 +997,10 @@
     const tbody = $("addinTbody");
     tbody.innerHTML = "";
     if (!pageRows.length) {
-      tbody.innerHTML = `<tr><td colspan="${sheet.columns.length + 2}" style="text-align:center;padding:24px;color:var(--text-muted);">${msg("لا توجد بيانات مطابقة", "No matching rows")}</td></tr>`;
+      const emptyLabel = sheet.rows.length === 0
+        ? msg("هذا الشيت فارغ حالياً — اضغط «+ سجل» للبدء", "This sheet is empty — click '+ Row' to start")
+        : msg("لا توجد نتائج مطابقة", "No matching rows");
+      tbody.innerHTML = `<tr><td colspan="${sheet.columns.length + 2}" style="text-align:center;padding:24px;color:var(--text-muted);">${emptyLabel}</td></tr>`;
     } else {
       pageRows.forEach((row) => {
         const tr = document.createElement("tr");
@@ -876,15 +1008,15 @@
         sheet.columns.forEach((c) => {
           const val = row.values[c];
           const isNum = sheet.columnTypes[c] === "number" && toNum(val) !== null;
-          const display = isNum ? Number(toNum(val)).toLocaleString() : String(val ?? "");
+          const display = isNum ? Number(toNum(val)).toLocaleString("en-US", { maximumFractionDigits: 4 }) : String(val ?? "");
           html += `<td class="editable-cell ${isNum ? "num-cell" : ""}" data-col="${esc(c)}" title="${esc(String(val ?? ""))}">${esc(display)}</td>`;
         });
         html += `
-          <td style="text-align:center;">
+          <td class="addin-sticky-act" style="text-align:center;">
             <div class="row-actions">
-              <button class="icon-btn-sm excel-row-jump" title="${msg("تحديد في Excel", "Select in Excel")}">↗</button>
-              <button class="icon-btn-sm edit-btn" title="${msg("تعديل", "Edit")}">✎</button>
-              <button class="icon-btn-sm danger del-btn" title="${msg("حذف", "Delete")}">×</button>
+              <button class="icon-btn-sm excel-row-jump" title="${msg("تحديد في Excel", "Select in Excel")}" aria-label="Select in Excel">↗</button>
+              <button class="icon-btn-sm edit-btn" title="${msg("تعديل", "Edit")}" aria-label="Edit row">✎</button>
+              <button class="icon-btn-sm danger del-btn" title="${msg("حذف", "Delete")}" aria-label="Delete row">×</button>
             </div>
           </td>
         `;
@@ -987,7 +1119,7 @@
         (p) => `
         <tr>
           <td><strong>${esc(p.col)}</strong></td>
-          <td><span class="type-tag">${p.type}</span></td>
+          <td><span class="type-tag">${esc((ADDIN_DICT[state.lang] || ADDIN_DICT.ar)[`type_${p.type}`] || p.type)}</span></td>
           <td>${p.pct}%</td>
           <td class="num-cell">${p.sum !== null ? window.ExcelCharts.fmtNum(p.sum) : "—"}</td>
           <td class="num-cell">${p.avg !== null ? window.ExcelCharts.fmtNum(p.avg) : "—"}</td>
@@ -1083,6 +1215,57 @@
 
   function closeModal() {
     $("modalBackdrop").classList.add("hidden");
+  }
+
+  function openConfirm(title, message, onConfirm) {
+    openModal({
+      title,
+      bodyHtml: `<p style="font-size:13.5px;line-height:1.6;">${esc(message)}</p>`,
+      buttons: [
+        { label: msg("إلغاء", "Cancel"), onClick: (c) => c() },
+        {
+          label: msg("تأكيد الحذف", "Confirm"),
+          variant: "btn-danger",
+          onClick: async (close) => {
+            close();
+            await onConfirm();
+          },
+        },
+      ],
+    });
+  }
+
+  function openPrompt(title, label, initialVal, onSubmit) {
+    openModal({
+      title,
+      bodyHtml: `<div class="form-group"><label>${esc(label)}</label><input id="addinPromptInp" class="input" value="${esc(initialVal)}" /></div>`,
+      onMount: (body, close) => {
+        const inp = body.querySelector("#addinPromptInp");
+        inp.focus();
+        inp.select();
+        inp.addEventListener("keydown", async (e) => {
+          if (e.key === "Enter") {
+            const v = inp.value.trim();
+            if (!v) return;
+            close();
+            await onSubmit(v);
+          }
+        });
+      },
+      buttons: [
+        { label: msg("إلغاء", "Cancel"), onClick: (c) => c() },
+        {
+          label: msg("حفظ", "Save"),
+          variant: "btn-primary",
+          onClick: async (close) => {
+            const v = ($("addinPromptInp") || {}).value?.trim();
+            if (!v) return;
+            close();
+            await onSubmit(v);
+          },
+        },
+      ],
+    });
   }
 
   function openRowModal(sheet, existing = null) {
@@ -1185,8 +1368,9 @@
         <div class="form-group"><label>${msg("القيمة", "Value")}</label><input id="afVal" class="input" /></div>
       `,
       buttons: [
+        { label: msg("إلغاء", "Cancel"), onClick: (c) => c() },
         {
-          label: msg("مسح الفلاتر", "Clear"),
+          label: msg("مسح الفلاتر", "Clear All"),
           onClick: (close) => {
             ui.filters = [];
             ui.page = 1;
@@ -1209,6 +1393,7 @@
   }
 
   function openCleanModal(sheet) {
+    const colOpts = sheet.columns.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join("");
     openModal({
       title: msg("أدوات تنظيف مباشرة على شيت Excel", "Live Excel Cleaning Tools"),
       bodyHtml: `
@@ -1219,7 +1404,13 @@
           <button id="clRunFR" type="button" class="btn btn-primary btn-sm">${msg("تنفيذ الاستبدال في Excel", "Replace in Excel")}</button>
         </div>
         <div class="tool-section">
-          <h4>${msg("2. تنظيف سريع", "2. Quick Cleanup")}</h4>
+          <h4>${msg("2. ملء الخلايا الفارغة", "2. Fill Empty Cells")}</h4>
+          <select id="clFillCol" class="input">${colOpts}</select>
+          <input id="clFillVal" class="input" placeholder="${msg("القيمة البديلة...", "Fill value...")}" />
+          <button id="clRunFill" type="button" class="btn btn-secondary btn-sm">${msg("ملء الفارغ", "Fill Empty")}</button>
+        </div>
+        <div class="tool-section">
+          <h4>${msg("3. تنظيف سريع", "3. Quick Cleanup")}</h4>
           <button id="clTrim" type="button" class="btn btn-secondary btn-sm">${msg("تنظيف المسافات الزائدة", "Trim Extra Spaces")}</button>
           <button id="clDedupe" type="button" class="btn btn-secondary btn-sm">${msg("حذف الصفوف المكررة", "Remove Duplicate Rows")}</button>
         </div>
@@ -1246,6 +1437,20 @@
           }
           close();
           showToast(msg(`تم استبدال ${changed} خلية ✓`, `Replaced ${changed} cell(s) ✓`));
+        });
+
+        body.querySelector("#clRunFill").addEventListener("click", async () => {
+          const col = body.querySelector("#clFillCol").value;
+          const val = body.querySelector("#clFillVal").value;
+          let changed = 0;
+          for (const r of sheet.rows) {
+            if (r.values[col] === "" || r.values[col] === null || r.values[col] === undefined) {
+              await writeCellLive(sheet, r, col, val);
+              changed += 1;
+            }
+          }
+          close();
+          showToast(msg(`تم ملء ${changed} خلية ✓`, `Filled ${changed} cell(s) ✓`));
         });
 
         body.querySelector("#clTrim").addEventListener("click", async () => {
@@ -1325,6 +1530,28 @@
     document.documentElement.dir = state.lang === "ar" ? "rtl" : "ltr";
     localStorage.setItem("ep_lang", state.lang);
     $("addinLangBtn").textContent = state.lang === "ar" ? "EN" : "ع";
+
+    const dict = ADDIN_DICT[state.lang] || ADDIN_DICT.ar;
+    document.querySelectorAll("[data-addin-i18n]").forEach((el) => {
+      const k = el.dataset.addinI18n;
+      if (dict[k]) el.textContent = dict[k];
+    });
+    document.querySelectorAll("[data-addin-placeholder]").forEach((el) => {
+      const k = el.dataset.addinPlaceholder;
+      if (dict[k]) el.placeholder = dict[k];
+    });
+    document.querySelectorAll("[data-addin-title]").forEach((el) => {
+      const k = el.dataset.addinTitle;
+      if (dict[k]) el.title = dict[k];
+    });
+
+    const pill = $("addinModePill");
+    if (pill) {
+      pill.textContent = state.isExcelHost
+        ? msg("متصل بـ Excel مباشرة ✓", "Live Excel Connected ✓")
+        : msg("وضع المعاينة", "Preview Mode");
+    }
+
     renderSheetStrip();
     if (state.activeView === "overview") openOverview();
     else renderActiveSheet();
@@ -1375,26 +1602,45 @@
     $("addinFilterBtn").addEventListener("click", () => { const sh = getActiveSheet(); if (sh) openFilterModal(sh); });
     $("addinCleanBtn").addEventListener("click", () => { const sh = getActiveSheet(); if (sh) openCleanModal(sh); });
 
-    $("addinDeleteSelBtn").addEventListener("click", async () => {
+    $("addinDeleteSelBtn").addEventListener("click", () => {
       const sh = getActiveSheet();
       if (!sh) return;
       const ui = getUi(sh.name);
       const rows = sh.rows.filter((r) => ui.selectedIds.has(r._id));
-      if (!rows.length || !confirm(msg(`حذف ${rows.length} سجل من Excel؟`, `Delete ${rows.length} row(s)?`))) return;
-      ui.selectedIds.clear();
-      await deleteRowsLive(sh, rows);
+      if (!rows.length) return;
+      openConfirm(
+        msg("حذف السجلات المحددة", "Delete Selected Rows"),
+        msg(`هل أنت متأكد من حذف ${rows.length} سجل؟`, `Are you sure you want to delete ${rows.length} row(s)?`),
+        async () => {
+          ui.selectedIds.clear();
+          await deleteRowsLive(sh, rows);
+        }
+      );
     });
 
     $("addinRenameSheetBtn").addEventListener("click", () => {
       const sh = getActiveSheet();
       if (!sh) return;
-      const nn = prompt(msg("الاسم الجديد للشيت:", "New sheet name:"), sh.name);
-      if (nn && nn.trim() && nn.trim() !== sh.name) renameSheetLive(sh.name, nn.trim());
+      openPrompt(
+        msg("إعادة تسمية الشيت", "Rename Sheet"),
+        msg("الاسم الجديد للشيت:", "New sheet name:"),
+        sh.name,
+        async (nn) => {
+          if (nn !== sh.name) await renameSheetLive(sh.name, nn);
+        }
+      );
     });
     $("addinDupSheetBtn").addEventListener("click", () => { const sh = getActiveSheet(); if (sh) duplicateSheetLive(sh.name); });
     $("addinDelSheetBtn").addEventListener("click", () => {
       const sh = getActiveSheet();
-      if (sh && confirm(msg(`حذف الشيت "${sh.name}"؟`, `Delete sheet "${sh.name}"?`))) deleteSheetLive(sh.name);
+      if (!sh) return;
+      openConfirm(
+        msg("حذف الشيت", "Delete Sheet"),
+        msg(`هل أنت متأكد من حذف الشيت "${sh.name}"؟`, `Are you sure you want to delete sheet "${sh.name}"?`),
+        async () => {
+          await deleteSheetLive(sh.name);
+        }
+      );
     });
 
     // Native Excel Insert Buttons
@@ -1412,7 +1658,7 @@
     });
 
     ["addinPivotGroup", "addinPivotAgg", "addinPivotVal"].forEach((id) =>
-      $(id).addEventListener("change", () => { const sh = getActiveSheet(); if (sh) renderPivotTab(sh); })
+      ["change", "input"].forEach((evt) => $(id).addEventListener(evt, () => { const sh = getActiveSheet(); if (sh) renderPivotTab(sh); }))
     );
     $("addinInsertPivotBtn").addEventListener("click", () => {
       const sh = getActiveSheet();
@@ -1423,7 +1669,7 @@
     });
 
     ["addinChartType", "addinChartX", "addinChartAgg", "addinChartY"].forEach((id) =>
-      $(id).addEventListener("change", () => { const sh = getActiveSheet(); if (sh) renderChartsTab(sh); })
+      ["change", "input"].forEach((evt) => $(id).addEventListener(evt, () => { const sh = getActiveSheet(); if (sh) renderChartsTab(sh); }))
     );
     $("addinInsertChartBtn").addEventListener("click", () => {
       const sh = getActiveSheet();

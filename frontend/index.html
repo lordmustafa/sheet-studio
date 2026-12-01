@@ -61,29 +61,43 @@
 </head>
 <body>
   <div id="app" class="app-shell">
+    <!-- Mobile/Tablet Sidebar Backdrop -->
+    <div id="sidebarBackdrop" class="sidebar-backdrop hidden"></div>
+
     <!-- Sidebar -->
     <aside id="sidebar" class="sidebar">
       <div class="sidebar-brand">
-        <div class="brand-logo">
-          <svg viewBox="0 0 28 28" fill="none" xmlns="http://www.w3.org/2000/svg">
-            <rect width="28" height="28" rx="8" fill="url(#epGrad)" />
-            <path d="M8 9.5h12M8 14h12M8 18.5h8" stroke="#fff" stroke-width="2" stroke-linecap="round" />
-            <circle cx="19.5" cy="18.5" r="2.2" fill="#34D399" />
-            <defs>
-              <linearGradient id="epGrad" x1="0" y1="0" x2="28" y2="28" gradientUnits="userSpaceOnUse">
-                <stop stop-color="#10B981" />
-                <stop offset="1" stop-color="#047857" />
-              </linearGradient>
-            </defs>
-          </svg>
+        <div id="sidebarBrandHome" class="sidebar-brand-link" title="SheetStudio">
+          <div class="brand-logo">
+            <svg viewBox="0 0 28 28" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <rect width="28" height="28" rx="8" fill="url(#epGrad)" />
+              <path d="M8 9.5h12M8 14h12M8 18.5h8" stroke="#fff" stroke-width="2" stroke-linecap="round" />
+              <circle cx="19.5" cy="18.5" r="2.2" fill="#34D399" />
+              <defs>
+                <linearGradient id="epGrad" x1="0" y1="0" x2="28" y2="28" gradientUnits="userSpaceOnUse">
+                  <stop stop-color="#10B981" />
+                  <stop offset="1" stop-color="#047857" />
+                </linearGradient>
+              </defs>
+            </svg>
+          </div>
+          <div class="brand-text">
+            <span class="brand-name">SheetStudio</span>
+            <span class="brand-sub" data-i18n="appSubtitle">استوديو شيتات إكسل</span>
+          </div>
         </div>
-        <div class="brand-text">
-          <span class="brand-name">SheetStudio</span>
-          <span class="brand-sub" data-i18n="appSubtitle">استوديو شيتات إكسل</span>
-        </div>
+        <button id="closeSidebarBtn" class="icon-btn-sm" title="إغلاق القائمة" data-i18n-title="closeSidebarTooltip" aria-label="Close sidebar">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
       </div>
 
-      <div class="sidebar-section">
+      <div class="sidebar-section" style="display:flex;flex-direction:column;gap:4px;">
+        <button id="navHomeBtn" class="nav-item" data-view="welcome">
+          <span class="nav-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+          </span>
+          <span class="nav-label" data-i18n="navHome">ملف جديد / الرئيسية</span>
+        </button>
         <button id="navOverviewBtn" class="nav-item active" data-view="overview">
           <span class="nav-icon">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
@@ -136,7 +150,7 @@
       <!-- Top Bar -->
       <header class="topbar">
         <div class="topbar-left">
-          <button id="toggleSidebarBtn" class="icon-btn" title="القائمة">
+          <button id="toggleSidebarBtn" class="icon-btn" title="القائمة الجانبية" data-i18n-title="menuTooltip" aria-label="Toggle sidebar">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
           </button>
 
@@ -164,25 +178,25 @@
         </div>
 
         <div class="topbar-right">
-          <label class="btn btn-ghost btn-sm upload-trigger" title="رفع ملف إكسل من جهازك">
+          <label class="btn btn-ghost btn-sm upload-trigger" title="رفع ملف إكسل" data-i18n-title="uploadBtn">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
             <span class="hide-sm" data-i18n="uploadBtn">رفع ملف</span>
             <input id="fileUploadInput" type="file" accept=".xlsx,.xlsm,.xls,.csv" hidden />
           </label>
 
-          <button id="msAccountBtn" class="btn btn-ghost btn-sm" title="حساب مايكروسوفت للملفات الخاصة">
+          <button id="msAccountBtn" class="btn btn-ghost btn-sm" title="حساب مايكروسوفت" data-i18n-title="msAccountBtn">
             <span class="ms-dot" id="msStatusDot"></span>
             <span class="hide-sm" id="msAccountLabel" data-i18n="msAccountBtn">حساب مايكروسوفت</span>
           </button>
 
-          <button id="quickGuideBtn" class="btn btn-secondary btn-sm" title="دليل الاستخدام السهل بدون أي كود">
+          <button id="quickGuideBtn" class="btn btn-secondary btn-sm" title="دليل الاستخدام السهل">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
             <span class="hide-sm" id="guideBtnLabel">كيف أستخدمه؟</span>
           </button>
 
-          <button id="langToggleBtn" class="icon-btn text-btn" title="تغيير اللغة / Switch Language">EN</button>
+          <button id="langToggleBtn" class="icon-btn text-btn" title="Switch Language / تغيير اللغة" aria-label="Switch language">EN</button>
 
-          <button id="themeToggleBtn" class="icon-btn" title="تبديل المظهر">
+          <button id="themeToggleBtn" class="icon-btn" title="تبديل المظهر" data-i18n-title="themeTooltip" aria-label="Toggle theme">
             <svg id="themeIconSun" class="hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
             <svg id="themeIconMoon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
           </button>
@@ -221,8 +235,8 @@
             <div class="provider-pills">
               <span class="pill">OneDrive (1drv.ms)</span>
               <span class="pill">SharePoint / Office 365</span>
-              <span class="pill">Microsoft Graph (ملفات خاصة)</span>
-              <span class="pill">روابط .xlsx / .xls / .csv</span>
+              <span class="pill" data-i18n="pillGraph">Microsoft Graph (ملفات خاصة)</span>
+              <span class="pill" data-i18n="pillDirect">ملفات .xlsx / .xls / .csv</span>
               <span class="pill">Google Sheets</span>
             </div>
 
@@ -281,6 +295,10 @@
               <p id="overviewSubtitle" class="page-subtitle"></p>
             </div>
             <div class="page-header-actions">
+              <button id="overviewNewFileBtn" class="btn btn-ghost btn-sm">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+                <span data-i18n="closeWorkbook">فتح ملف آخر</span>
+              </button>
               <button id="overviewAddSheetBtn" class="btn btn-secondary btn-sm">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
                 <span data-i18n="addSheet">شيت جديد</span>
@@ -327,10 +345,10 @@
             </div>
 
             <div class="page-header-actions">
-              <button id="undoBtn" class="icon-btn" title="تراجع (Undo)" disabled>
+              <button id="undoBtn" class="icon-btn" title="تراجع" data-i18n-title="undoTooltip" aria-label="Undo" disabled>
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 14 4 9 9 4"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>
               </button>
-              <button id="redoBtn" class="icon-btn" title="إعادة (Redo)" disabled>
+              <button id="redoBtn" class="icon-btn" title="إعادة" data-i18n-title="redoTooltip" aria-label="Redo" disabled>
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 14 20 9 15 4"/><path d="M4 20v-7a4 4 0 0 1 4-4h12"/></svg>
               </button>
 
@@ -348,7 +366,7 @@
               </div>
 
               <div class="dropdown">
-                <button id="sheetManageBtn" class="icon-btn" title="إدارة الشيت">
+                <button id="sheetManageBtn" class="icon-btn" title="إدارة الشيت" data-i18n-title="manageSheetTooltip" aria-label="Sheet options">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="1"/><circle cx="12" cy="5" r="1"/><circle cx="12" cy="19" r="1"/></svg>
                 </button>
                 <div id="sheetManageDropdown" class="dropdown-menu hidden">
@@ -593,7 +611,7 @@
     <div id="modalDialog" class="modal-dialog" role="dialog" aria-modal="true">
       <div class="modal-header">
         <h3 id="modalTitle"></h3>
-        <button id="modalCloseBtn" class="icon-btn-sm">
+        <button id="modalCloseBtn" class="icon-btn-sm" aria-label="Close dialog">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
         </button>
       </div>

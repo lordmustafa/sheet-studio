@@ -61,6 +61,13 @@
   }
 
   async function probeBackend() {
+    const host = (window.location.hostname || "").toLowerCase();
+    // Skip network probe completely on static GitHub Pages or file:// so zero 404 console errors occur!
+    if (host.endsWith(".github.io") || host.endsWith(".pages.dev") || window.location.protocol === "file:") {
+      state.browserOnlyMode = true;
+      $("msAccountBtn").classList.add("hidden");
+      return;
+    }
     try {
       const ctrl = new AbortController();
       const timer = setTimeout(() => ctrl.abort(), 1400);
@@ -138,6 +145,8 @@
     if ($("dropzoneSub")) $("dropzoneSub").textContent = state.lang === "ar" ? "يدعم .xlsx و .xlsm و .xls و .csv بدون أي إعدادات" : "Supports .xlsx, .xlsm, .xls, and .csv with zero setup";
 
     document.querySelectorAll("[data-i18n]").forEach((el) => {
+      // Preserve dynamic Pivot / Chart titles when a sheet is active
+      if (state.view === "sheet" && (el.id === "studioChartTitle" || el.id === "pivotResultTitle")) return;
       el.textContent = t(el.dataset.i18n);
     });
     document.querySelectorAll("[data-i18n-placeholder]").forEach((el) => {
@@ -151,8 +160,14 @@
       renderSidebar();
       if (state.view === "overview") renderOverview();
       if (state.view === "sheet" && state.activeSheet) {
+        const meta = getSheetMeta(state.activeSheet);
+        if (meta) {
+          $("sheetStatsBadge").textContent = `${meta.row_count} ${t("rowsUnit")} × ${meta.col_count} ${t("colsUnit")}`;
+        }
         if (state.activeTab === "data") fetchAndRenderSheetTable();
         else if (state.activeTab === "analytics") loadAndRenderAnalytics();
+        else if (state.activeTab === "pivot") runPivot();
+        else if (state.activeTab === "charts") renderStudioChart();
       }
     }
   }
@@ -205,6 +220,72 @@
     $("modalFooter").innerHTML = "";
   }
 
+  function openConfirmModal({ title, message, confirmLabel, onConfirm }) {
+    openModal({
+      title: title || t("confirmDelete"),
+      bodyHtml: `<p style="font-size:14px;line-height:1.6;">${escapeHtml(message)}</p>`,
+      footerButtons: [
+        { label: t("cancel"), variant: "btn-ghost", onClick: (c) => c() },
+        {
+          label: confirmLabel || t("confirmBtn"),
+          variant: "btn-danger",
+          onClick: async (close) => {
+            close();
+            await onConfirm();
+          },
+        },
+      ],
+    });
+  }
+
+  function openPromptModal({ title, label, initialValue = "", onSubmit }) {
+    openModal({
+      title,
+      bodyHtml: `
+        <div class="form-group">
+          <label for="promptModalInput">${escapeHtml(label)}</label>
+          <input id="promptModalInput" class="input" value="${escapeHtml(initialValue)}" />
+        </div>
+      `,
+      onMount: (body, close) => {
+        const inp = body.querySelector("#promptModalInput");
+        inp.focus();
+        inp.select();
+        inp.addEventListener("keydown", async (e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            const val = inp.value.trim();
+            if (!val) return;
+            close();
+            await onSubmit(val);
+          }
+        });
+      },
+      footerButtons: [
+        { label: t("cancel"), variant: "btn-ghost", onClick: (c) => c() },
+        {
+          label: t("save"),
+          variant: "btn-primary",
+          onClick: async (close) => {
+            const val = ($("promptModalInput") || {}).value?.trim();
+            if (!val) return;
+            close();
+            await onSubmit(val);
+          },
+        },
+      ],
+    });
+  }
+
+  function syncSidebarBackdrop() {
+    const sb = $("sidebar");
+    const bd = $("sidebarBackdrop");
+    if (!sb || !bd) return;
+    const isDrawer = window.innerWidth <= 900;
+    const isOpen = !sb.classList.contains("collapsed");
+    bd.classList.toggle("hidden", !(isDrawer && isOpen));
+  }
+
   // --- Sidebar & Navigation ---
 
   function renderSidebar() {
@@ -232,6 +313,7 @@
     $("refreshWbBtn").classList.toggle("hidden", !wb.source_url);
     if (wb.source_url) $("topUrlInput").value = wb.source_url;
 
+    if ($("navHomeBtn")) $("navHomeBtn").classList.toggle("active", state.view === "welcome");
     $("navOverviewBtn").classList.toggle("active", state.view === "overview");
 
     list.innerHTML = "";
@@ -254,6 +336,10 @@
     $("welcomeView").classList.toggle("hidden", viewName !== "welcome");
     $("overviewView").classList.toggle("hidden", viewName !== "overview");
     $("sheetView").classList.toggle("hidden", viewName !== "sheet");
+    if (window.innerWidth <= 900) {
+      $("sidebar").classList.add("collapsed");
+    }
+    syncSidebarBackdrop();
     renderSidebar();
   }
 
@@ -407,7 +493,7 @@
           </div>
           <span class="count-pill">${s.row_count} ${t("rowsUnit")}</span>
         </div>
-        <div class="muted-text">${s.col_count} ${t("colsUnit")} • ${s.numeric_columns.length} ${state.lang === "ar" ? "أعمدة رقمية" : "numeric cols"}</div>
+        <div class="muted-text">${s.col_count} ${t("colsUnit")} • ${s.numeric_columns.length} ${t("numericColsUnit")}</div>
         <div class="sheet-card-cols">
           ${previewCols.map((c) => `<span class="col-chip">${escapeHtml(c)}</span>`).join("")}
           ${more}
@@ -505,6 +591,22 @@
     }
   }
 
+  function formatFilterOp(op) {
+    const map = {
+      contains: state.lang === "ar" ? "يحتوي" : "contains",
+      not_contains: state.lang === "ar" ? "لا يحتوي" : "!contains",
+      equals: "=",
+      not_equals: "≠",
+      gt: ">",
+      gte: "≥",
+      lt: "<",
+      lte: "≤",
+      empty: state.lang === "ar" ? "فارغ" : "is empty",
+      not_empty: state.lang === "ar" ? "غير فارغ" : "is not empty",
+    };
+    return map[op] || op;
+  }
+
   function renderActiveFiltersBar(st) {
     const bar = $("activeFiltersBar");
     const badge = $("filterCountBadge");
@@ -520,7 +622,9 @@
     st.filters.forEach((f, idx) => {
       const chip = document.createElement("span");
       chip.className = "filter-chip";
-      chip.innerHTML = `<span>${escapeHtml(f.column)} ${escapeHtml(f.op)} "${escapeHtml(f.value ?? "")}"</span><button type="button">×</button>`;
+      const hasVal = f.op !== "empty" && f.op !== "not_empty";
+      const valHtml = hasVal ? ` <bdi>${escapeHtml(f.value ?? "")}</bdi>` : "";
+      chip.innerHTML = `<span><bdi>${escapeHtml(f.column)}</bdi> <bdi>${escapeHtml(formatFilterOp(f.op))}</bdi>${valHtml}</span><button type="button" aria-label="Remove filter">×</button>`;
       chip.querySelector("button").addEventListener("click", () => {
         st.filters.splice(idx, 1);
         st.page = 1;
@@ -616,7 +720,19 @@
     // Body
     const tbody = $("tableBody");
     if (!data.rows.length) {
-      tbody.innerHTML = `<tr><td colspan="${visibleCols.length + 3}" style="text-align:center;padding:34px;color:var(--text-muted);">${escapeHtml(t("noDataFound"))}</td></tr>`;
+      if (data.total_rows === 0) {
+        tbody.innerHTML = `
+          <tr>
+            <td colspan="${visibleCols.length + 3}" style="text-align:center;padding:38px;color:var(--text-muted);">
+              <div style="margin-bottom:12px;">${escapeHtml(t("emptySheetMsg"))}</div>
+              <button type="button" id="emptySheetAddRowBtn" class="btn btn-primary btn-sm">+ ${escapeHtml(t("addRow"))}</button>
+            </td>
+          </tr>`;
+        const emptyAddBtn = tbody.querySelector("#emptySheetAddRowBtn");
+        if (emptyAddBtn) emptyAddBtn.addEventListener("click", () => openRowModal(null));
+      } else {
+        tbody.innerHTML = `<tr><td colspan="${visibleCols.length + 3}" style="text-align:center;padding:34px;color:var(--text-muted);">${escapeHtml(t("noDataFound"))}</td></tr>`;
+      }
     } else {
       tbody.innerHTML = "";
       const startIndex = (data.page - 1) * data.page_size;
@@ -633,20 +749,22 @@
         visibleCols.forEach((col) => {
           const val = row.values[col];
           const isNum = colTypes[col] === "number" && val !== "" && val !== null && val !== undefined;
-          const display = isNum && !Number.isNaN(Number(val)) ? Number(val).toLocaleString() : String(val ?? "");
+          const display = isNum && !Number.isNaN(Number(val))
+            ? Number(val).toLocaleString("en-US", { maximumFractionDigits: 4 })
+            : String(val ?? "");
           html += `<td class="editable-cell ${isNum ? "num-cell" : ""}" data-row-id="${row._id}" data-col="${escapeHtml(col)}" title="${escapeHtml(String(val ?? ""))}">${escapeHtml(display)}</td>`;
         });
 
         html += `
           <td class="row-actions-cell">
             <div class="row-actions">
-              <button class="icon-btn-sm edit-row-btn" title="${state.lang === "ar" ? "تعديل" : "Edit"}">
+              <button class="icon-btn-sm edit-row-btn" title="${state.lang === "ar" ? "تعديل" : "Edit"}" aria-label="${state.lang === "ar" ? "تعديل" : "Edit"}">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
               </button>
-              <button class="icon-btn-sm dup-row-btn" title="${state.lang === "ar" ? "نسخ السجل" : "Duplicate"}">
+              <button class="icon-btn-sm dup-row-btn" title="${state.lang === "ar" ? "نسخ السجل" : "Duplicate"}" aria-label="${state.lang === "ar" ? "نسخ السجل" : "Duplicate"}">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
               </button>
-              <button class="icon-btn-sm danger del-row-btn" title="${state.lang === "ar" ? "حذف" : "Delete"}">
+              <button class="icon-btn-sm danger del-row-btn" title="${state.lang === "ar" ? "حذف" : "Delete"}" aria-label="${state.lang === "ar" ? "حذف" : "Delete"}">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/></svg>
               </button>
             </div>
@@ -860,7 +978,7 @@
         </div>
         <div class="tool-section">
           <h4>${state.lang === "ar" ? "أو احسب القيمة تلقائياً بمعادلة (اختياري)" : "Or Compute Automatically via Formula (optional)"}</h4>
-          <input id="newColFormula" class="input" dir="ltr" placeholder="e.g. [الكمية] * [سعر الوحدة] * 1.15" />
+          <input id="newColFormula" class="input" dir="ltr" placeholder="round([Total] * 1.15, 2)" />
           <div class="muted-text">${state.lang === "ar" ? "اضغط على أي عمود لإدراجه في المعادلة (يدعم + - * / () round abs min max):" : "Click any column to insert into formula (supports + - * / () round abs min max):"}</div>
           <div style="display:flex;flex-wrap:wrap;gap:6px;">${colChips}</div>
         </div>
@@ -1110,42 +1228,51 @@
         });
 
         body.querySelectorAll(".col-rename-btn").forEach((btn) => {
-          btn.addEventListener("click", async () => {
+          btn.addEventListener("click", () => {
             const old_name = btn.dataset.col;
-            const new_name = prompt(state.lang === "ar" ? "الاسم الجديد للعمود:" : "New column name:", old_name);
-            if (!new_name || new_name.trim() === old_name) return;
-            try {
-              const res = await api(`/api/sheet/${encodeURIComponent(state.activeSheet)}/columns/rename`, {
-                method: "POST",
-                body: { old_name, new_name },
-              });
-              if (res.workbook) state.workbook = res.workbook;
-              close();
-              showToast(t("savedSuccess"));
-              fetchAndRenderSheetTable();
-            } catch (err) {
-              showToast(err.message, "error");
-            }
+            openPromptModal({
+              title: state.lang === "ar" ? "إعادة تسمية العمود" : "Rename Column",
+              label: state.lang === "ar" ? "الاسم الجديد للعمود:" : "New column name:",
+              initialValue: old_name,
+              onSubmit: async (new_name) => {
+                if (new_name === old_name) return;
+                try {
+                  const res = await api(`/api/sheet/${encodeURIComponent(state.activeSheet)}/columns/rename`, {
+                    method: "POST",
+                    body: { old_name, new_name },
+                  });
+                  if (res.workbook) state.workbook = res.workbook;
+                  showToast(t("savedSuccess"));
+                  fetchAndRenderSheetTable();
+                } catch (err) {
+                  showToast(err.message, "error");
+                }
+              },
+            });
           });
         });
 
         body.querySelectorAll(".col-del-btn").forEach((btn) => {
-          btn.addEventListener("click", async () => {
+          btn.addEventListener("click", () => {
             const col = btn.dataset.col;
-            if (!confirm(`${t("confirmDelete")} (${col})`)) return;
-            try {
-              const res = await api(`/api/sheet/${encodeURIComponent(state.activeSheet)}/columns/delete`, {
-                method: "POST",
-                body: { name: col },
-              });
-              if (res.workbook) state.workbook = res.workbook;
-              st.hiddenCols.delete(col);
-              close();
-              showToast(t("deletedSuccess"));
-              fetchAndRenderSheetTable();
-            } catch (err) {
-              showToast(err.message, "error");
-            }
+            openConfirmModal({
+              title: state.lang === "ar" ? "حذف العمود" : "Delete Column",
+              message: `${t("confirmDelete")} (${col})`,
+              onConfirm: async () => {
+                try {
+                  const res = await api(`/api/sheet/${encodeURIComponent(state.activeSheet)}/columns/delete`, {
+                    method: "POST",
+                    body: { name: col },
+                  });
+                  if (res.workbook) state.workbook = res.workbook;
+                  st.hiddenCols.delete(col);
+                  showToast(t("deletedSuccess"));
+                  fetchAndRenderSheetTable();
+                } catch (err) {
+                  showToast(err.message, "error");
+                }
+              },
+            });
           });
         });
       },
@@ -1229,7 +1356,7 @@
           return `
             <tr>
               <td><strong>${escapeHtml(p.column)}</strong></td>
-              <td><span class="type-tag">${escapeHtml(p.type)}</span></td>
+              <td><span class="type-tag">${escapeHtml(t(`type_${p.type}`))}</span></td>
               <td>
                 <div class="progress-wrap">
                   <div class="progress-track"><div class="progress-fill" style="width:${p.completeness_pct}%"></div></div>
@@ -1295,7 +1422,7 @@
       });
       state.lastPivotResult = res;
 
-      $("pivotResultTitle").textContent = `${group_by} → ${agg.toUpperCase()}${value_col ? ` (${value_col})` : ""}`;
+      $("pivotResultTitle").innerHTML = `<bdi>${escapeHtml(group_by)}</bdi> → <bdi>${escapeHtml(agg.toUpperCase())}</bdi>${value_col ? ` (<bdi>${escapeHtml(value_col)}</bdi>)` : ""}`;
       $("pivotTableBody").innerHTML = res.items
         .map(
           (it) => `
@@ -1384,7 +1511,7 @@
         method: "POST",
         body: { group_by, value_col, agg, limit: 15 },
       });
-      $("studioChartTitle").textContent = `${state.activeSheet} — ${group_by} (${agg.toUpperCase()}${value_col ? `: ${value_col}` : ""})`;
+      $("studioChartTitle").innerHTML = `<bdi>${escapeHtml(state.activeSheet)}</bdi> — <bdi>${escapeHtml(group_by)}</bdi> (<bdi>${escapeHtml(agg.toUpperCase())}</bdi>${value_col ? `: <bdi>${escapeHtml(value_col)}</bdi>` : ""})`;
       state.activeStudioChart = window.ExcelCharts.render($("studioChartContainer"), {
         type,
         items: res.items || [],
@@ -1527,7 +1654,27 @@
   function bindEvents() {
     $("toggleSidebarBtn").addEventListener("click", () => {
       $("sidebar").classList.toggle("collapsed");
+      syncSidebarBackdrop();
     });
+
+    if ($("closeSidebarBtn")) {
+      $("closeSidebarBtn").addEventListener("click", () => {
+        $("sidebar").classList.add("collapsed");
+        syncSidebarBackdrop();
+      });
+    }
+
+    if ($("sidebarBackdrop")) {
+      $("sidebarBackdrop").addEventListener("click", () => {
+        $("sidebar").classList.add("collapsed");
+        syncSidebarBackdrop();
+      });
+    }
+
+    const goHome = () => switchView("welcome");
+    if ($("navHomeBtn")) $("navHomeBtn").addEventListener("click", goHome);
+    if ($("sidebarBrandHome")) $("sidebarBrandHome").addEventListener("click", goHome);
+    if ($("overviewNewFileBtn")) $("overviewNewFileBtn").addEventListener("click", goHome);
 
     $("themeToggleBtn").addEventListener("click", () => {
       state.theme = state.theme === "dark" ? "light" : "dark";
@@ -1653,19 +1800,24 @@
     $("openToolsBtn").addEventListener("click", openCleaningToolsModal);
     $("manageColsBtn").addEventListener("click", openManageColumnsModal);
 
-    $("bulkDeleteBtn").addEventListener("click", async () => {
+    $("bulkDeleteBtn").addEventListener("click", () => {
       const st = getSheetState(state.activeSheet);
       const ids = Array.from(st.selectedIds);
       if (!ids.length) return;
-      if (!confirm(`${t("confirmDelete")} (${ids.length})`)) return;
-      const res = await api(`/api/sheet/${encodeURIComponent(state.activeSheet)}/rows/delete`, {
-        method: "POST",
-        body: { row_ids: ids },
+      openConfirmModal({
+        title: t("deleteSelected"),
+        message: `${t("confirmDelete")} (${ids.length})`,
+        onConfirm: async () => {
+          const res = await api(`/api/sheet/${encodeURIComponent(state.activeSheet)}/rows/delete`, {
+            method: "POST",
+            body: { row_ids: ids },
+          });
+          if (res.workbook) state.workbook = res.workbook;
+          st.selectedIds.clear();
+          showToast(t("deletedSuccess"));
+          fetchAndRenderSheetTable();
+        },
       });
-      if (res.workbook) state.workbook = res.workbook;
-      st.selectedIds.clear();
-      showToast(t("deletedSuccess"));
-      fetchAndRenderSheetTable();
     });
 
     $("clearSelectionBtn").addEventListener("click", () => {
@@ -1717,25 +1869,31 @@
       });
     });
 
-    $("renameSheetAction").addEventListener("click", async () => {
+    $("renameSheetAction").addEventListener("click", () => {
       const oldName = state.activeSheet;
-      const newName = prompt(state.lang === "ar" ? "الاسم الجديد للشيت:" : "New sheet name:", oldName);
-      if (!newName || newName.trim() === oldName) return;
-      try {
-        const wb = await api(`/api/sheets/${encodeURIComponent(oldName)}/rename`, {
-          method: "POST",
-          body: { new_name: newName.trim() },
-        });
-        state.workbook = wb;
-        if (state.sheetState[oldName]) {
-          state.sheetState[newName.trim()] = state.sheetState[oldName];
-          delete state.sheetState[oldName];
-        }
-        openSheetPage(newName.trim(), state.activeTab);
-        showToast(t("savedSuccess"));
-      } catch (err) {
-        showToast(err.message, "error");
-      }
+      openPromptModal({
+        title: t("renameSheet"),
+        label: state.lang === "ar" ? "الاسم الجديد للشيت:" : "New sheet name:",
+        initialValue: oldName,
+        onSubmit: async (newName) => {
+          if (newName === oldName) return;
+          try {
+            const wb = await api(`/api/sheets/${encodeURIComponent(oldName)}/rename`, {
+              method: "POST",
+              body: { new_name: newName },
+            });
+            state.workbook = wb;
+            if (state.sheetState[oldName]) {
+              state.sheetState[newName] = state.sheetState[oldName];
+              delete state.sheetState[oldName];
+            }
+            openSheetPage(newName, state.activeTab);
+            showToast(t("savedSuccess"));
+          } catch (err) {
+            showToast(err.message, "error");
+          }
+        },
+      });
     });
 
     $("duplicateSheetAction").addEventListener("click", async () => {
@@ -1753,18 +1911,23 @@
       }
     });
 
-    $("deleteSheetAction").addEventListener("click", async () => {
-      if (!confirm(`${t("confirmDelete")} (${state.activeSheet})`)) return;
-      try {
-        const wb = await api(`/api/sheets/${encodeURIComponent(state.activeSheet)}`, { method: "DELETE" });
-        state.workbook = wb;
-        state.activeSheet = null;
-        renderOverview();
-        switchView("overview");
-        showToast(t("deletedSuccess"));
-      } catch (err) {
-        showToast(err.message, "error");
-      }
+    $("deleteSheetAction").addEventListener("click", () => {
+      openConfirmModal({
+        title: t("deleteSheet"),
+        message: `${t("confirmDelete")} (${state.activeSheet})`,
+        onConfirm: async () => {
+          try {
+            const wb = await api(`/api/sheets/${encodeURIComponent(state.activeSheet)}`, { method: "DELETE" });
+            state.workbook = wb;
+            state.activeSheet = null;
+            renderOverview();
+            switchView("overview");
+            showToast(t("deletedSuccess"));
+          } catch (err) {
+            showToast(err.message, "error");
+          }
+        },
+      });
     });
 
     // Pivot Controls
@@ -1779,9 +1942,11 @@
 
     // Chart Studio Controls
     ["chartTypeSelect", "chartXSelect", "chartAggSelect", "chartYSelect"].forEach((id) => {
-      $(id).addEventListener("change", () => {
-        $("chartYSelect").disabled = $("chartAggSelect").value === "count";
-        renderStudioChart();
+      ["change", "input"].forEach((evt) => {
+        $(id).addEventListener(evt, () => {
+          $("chartYSelect").disabled = $("chartAggSelect").value === "count";
+          renderStudioChart();
+        });
       });
     });
     $("downloadChartPngBtn").addEventListener("click", () => {
@@ -1916,9 +2081,10 @@
       }
     });
 
-    // Resize re-render charts
+    // Resize re-render charts & sidebar backdrop
     let resizeTimer = null;
     window.addEventListener("resize", () => {
+      syncSidebarBackdrop();
       clearTimeout(resizeTimer);
       resizeTimer = setTimeout(() => {
         if (state.view === "overview" && state.workbook) renderOverviewChart();
@@ -1933,9 +2099,10 @@
   // --- Bootstrap ---
 
   async function init() {
-    if (window.innerWidth <= 768) {
+    if (window.innerWidth <= 900) {
       $("sidebar").classList.add("collapsed");
     }
+    syncSidebarBackdrop();
     applyTheme();
     applyLanguage();
     bindEvents();

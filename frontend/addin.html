@@ -32,11 +32,11 @@
       </div>
 
       <div class="addin-header-actions">
-        <button id="addinSyncBtn" class="icon-btn" title="مزامنة مع ملف Excel المفتوح">
+        <button id="addinSyncBtn" class="icon-btn" data-addin-title="syncTip" title="مزامنة مع ملف Excel المفتوح" aria-label="Sync with Excel">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
         </button>
-        <button id="addinLangBtn" class="icon-btn text-btn" title="تغيير اللغة">EN</button>
-        <button id="addinThemeBtn" class="icon-btn" title="تبديل المظهر">
+        <button id="addinLangBtn" class="icon-btn text-btn" data-addin-title="langTip" title="تغيير اللغة" aria-label="Switch language">EN</button>
+        <button id="addinThemeBtn" class="icon-btn" data-addin-title="themeTip" title="تبديل المظهر" aria-label="Toggle theme">
           <svg id="addinSun" class="hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/></svg>
           <svg id="addinMoon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
         </button>
@@ -45,8 +45,8 @@
 
     <!-- Shown only when opened in a normal browser outside Excel -->
     <div id="previewBanner" class="addin-preview-banner hidden">
-      <span id="previewBannerText">وضع المعاينة خارج Excel — حمّل ملف الإضافة وشغّله داخل إكسل بـ 3 نقرات!</span>
-      <a href="./SheetStudio_Cloud_Manifest.xml" download="SheetStudio_Manifest.xml" class="btn btn-primary btn-sm" style="height:26px;font-size:11px;">تحميل الإضافة</a>
+      <span id="previewBannerText" data-addin-i18n="previewBanner">وضع المعاينة خارج Excel — حمّل ملف الإضافة وشغّله داخل إكسل بـ 3 نقرات!</span>
+      <a href="./SheetStudio_Cloud_Manifest.xml" download="SheetStudio_Manifest.xml" class="btn btn-primary btn-sm" style="height:26px;font-size:11px;" data-addin-i18n="downloadAddinBtn">تحميل الإضافة</a>
     </div>
 
     <!-- Horizontal Sheet Pages Strip -->
@@ -80,7 +80,7 @@
         <div class="addin-card-compact">
           <div style="display:flex;align-items:center;justify-content:space-between;">
             <h3 data-addin-i18n="allSheets">كل شيتات الملف المفتوح</h3>
-            <button id="overviewNewSheetBtn" class="btn btn-primary btn-sm" style="height:28px;font-size:11.5px;">+ شيت جديد</button>
+            <button id="overviewNewSheetBtn" class="btn btn-primary btn-sm" style="height:28px;font-size:11.5px;" data-addin-i18n="newSheetBtn">+ شيت جديد</button>
           </div>
           <div id="addinOverviewCards" style="display:flex;flex-direction:column;gap:8px;"></div>
         </div>
@@ -101,13 +101,13 @@
                 <span id="addinSheetDims" class="meta-pill" style="margin-inline-start:6px;">0 × 0</span>
               </div>
               <div style="display:flex;gap:4px;">
-                <button id="addinRenameSheetBtn" class="icon-btn-sm" title="إعادة تسمية الشيت">
+                <button id="addinRenameSheetBtn" class="icon-btn-sm" data-addin-title="renameSheetTip" title="إعادة تسمية الشيت" aria-label="Rename sheet">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
                 </button>
-                <button id="addinDupSheetBtn" class="icon-btn-sm" title="نسخ الشيت">
+                <button id="addinDupSheetBtn" class="icon-btn-sm" data-addin-title="dupSheetTip" title="نسخ الشيت" aria-label="Duplicate sheet">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
                 </button>
-                <button id="addinDelSheetBtn" class="icon-btn-sm danger" title="حذف الشيت">
+                <button id="addinDelSheetBtn" class="icon-btn-sm danger" data-addin-title="delSheetTip" title="حذف الشيت" aria-label="Delete sheet">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>
                 </button>
               </div>
@@ -115,15 +115,15 @@
 
             <div class="search-box" style="max-width:none;">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-              <input id="addinSearchInput" type="search" placeholder="ابحث في كل أعمدة الشيت..." />
+              <input id="addinSearchInput" type="search" data-addin-placeholder="searchPh" placeholder="ابحث في كل أعمدة الشيت..." />
             </div>
 
             <div class="addin-toolbar-actions">
-              <button id="addinAddRowBtn" class="btn btn-primary btn-sm">+ سجل</button>
-              <button id="addinAddColBtn" class="btn btn-secondary btn-sm">+ عمود / معادلة</button>
-              <button id="addinFilterBtn" class="btn btn-ghost btn-sm">تصفية <span id="addinFilterBadge" class="mini-badge hidden">0</span></button>
-              <button id="addinCleanBtn" class="btn btn-ghost btn-sm">تنظيف</button>
-              <button id="addinDeleteSelBtn" class="btn btn-danger btn-sm hidden">حذف المحدد (<span id="addinSelCount">0</span>)</button>
+              <button id="addinAddRowBtn" class="btn btn-primary btn-sm" data-addin-i18n="addRowBtn">+ سجل</button>
+              <button id="addinAddColBtn" class="btn btn-secondary btn-sm" data-addin-i18n="addColBtn">+ عمود / معادلة</button>
+              <button id="addinFilterBtn" class="btn btn-ghost btn-sm"><span data-addin-i18n="filterBtn">تصفية</span> <span id="addinFilterBadge" class="mini-badge hidden">0</span></button>
+              <button id="addinCleanBtn" class="btn btn-ghost btn-sm" data-addin-i18n="cleanBtn">تنظيف</button>
+              <button id="addinDeleteSelBtn" class="btn btn-danger btn-sm hidden"><span data-addin-i18n="delSelBtn">حذف المحدد</span> (<span id="addinSelCount">0</span>)</button>
             </div>
 
             <div id="addinActiveFilters" class="active-filters hidden"></div>
@@ -140,9 +140,9 @@
             <div class="table-footer" style="padding:8px 10px;">
               <span id="addinTableInfo" class="muted-text"></span>
               <div class="pagination-controls">
-                <button id="addinPrevBtn" class="btn btn-ghost btn-sm" style="height:28px;padding:0 8px;">‹</button>
+                <button id="addinPrevBtn" class="btn btn-ghost btn-sm" style="height:28px;padding:0 8px;" aria-label="Previous page">‹</button>
                 <span id="addinPageInd" class="page-indicator">1/1</span>
-                <button id="addinNextBtn" class="btn btn-ghost btn-sm" style="height:28px;padding:0 8px;">›</button>
+                <button id="addinNextBtn" class="btn btn-ghost btn-sm" style="height:28px;padding:0 8px;" aria-label="Next page">›</button>
               </div>
             </div>
           </div>
@@ -150,7 +150,7 @@
 
         <!-- TAB 2: Analytics -->
         <div id="addinTabAnalytics" class="hidden" style="display:flex;flex-direction:column;gap:10px;">
-          <button id="addinInsertSummaryBtn" class="btn addin-native-btn btn-sm full-width">
+          <button id="addinInsertSummaryBtn" class="btn addin-native-btn btn-sm full-width" data-addin-i18n="insertSummaryBtn">
             إدراج تقرير الإحصائيات كشيت جديد في Excel
           </button>
           <div id="addinAnalyticsKpis" class="addin-kpi-grid"></div>
@@ -159,12 +159,12 @@
               <table class="data-table">
                 <thead>
                   <tr>
-                    <th>العمود</th>
-                    <th>النوع</th>
-                    <th>الاكتمال</th>
-                    <th>المجموع</th>
-                    <th>المتوسط</th>
-                    <th>الفريدة</th>
+                    <th data-addin-i18n="thCol">العمود</th>
+                    <th data-addin-i18n="thType">النوع</th>
+                    <th data-addin-i18n="thComp">الاكتمال</th>
+                    <th data-addin-i18n="thSum">المجموع</th>
+                    <th data-addin-i18n="thAvg">المتوسط</th>
+                    <th data-addin-i18n="thUniq">الفريدة</th>
                   </tr>
                 </thead>
                 <tbody id="addinAnalyticsBody"></tbody>
@@ -178,25 +178,25 @@
           <div class="addin-card-compact">
             <div class="addin-form-stack">
               <div class="form-group">
-                <label>تجميع حسب</label>
+                <label data-addin-i18n="lblGroupBy">تجميع حسب</label>
                 <select id="addinPivotGroup" class="input"></select>
               </div>
               <div class="form-group">
-                <label>العملية</label>
+                <label data-addin-i18n="lblOperation">العملية</label>
                 <select id="addinPivotAgg" class="input">
-                  <option value="sum">المجموع (Sum)</option>
-                  <option value="avg">المتوسط (Avg)</option>
-                  <option value="count">العدد (Count)</option>
-                  <option value="max">الأعلى (Max)</option>
-                  <option value="min">الأدنى (Min)</option>
+                  <option value="sum" data-addin-i18n="optSum">المجموع (Sum)</option>
+                  <option value="avg" data-addin-i18n="optAvg">المتوسط (Avg)</option>
+                  <option value="count" data-addin-i18n="optCount">العدد (Count)</option>
+                  <option value="max" data-addin-i18n="optMax">الأعلى (Max)</option>
+                  <option value="min" data-addin-i18n="optMin">الأدنى (Min)</option>
                 </select>
               </div>
               <div class="form-group">
-                <label>عمود القيمة</label>
+                <label data-addin-i18n="lblValCol">عمود القيمة</label>
                 <select id="addinPivotVal" class="input"></select>
               </div>
             </div>
-            <button id="addinInsertPivotBtn" class="btn addin-native-btn btn-sm full-width">
+            <button id="addinInsertPivotBtn" class="btn addin-native-btn btn-sm full-width" data-addin-i18n="insertPivotBtn">
               إدراج جدول التجميع كشيت جديد في Excel
             </button>
           </div>
@@ -206,9 +206,9 @@
               <table class="data-table">
                 <thead>
                   <tr>
-                    <th>المجموعة</th>
-                    <th>السجلات</th>
-                    <th>القيمة</th>
+                    <th data-addin-i18n="thGroup">المجموعة</th>
+                    <th data-addin-i18n="thRows">السجلات</th>
+                    <th data-addin-i18n="thVal">القيمة</th>
                     <th>%</th>
                   </tr>
                 </thead>
@@ -227,35 +227,35 @@
           <div class="addin-card-compact">
             <div class="addin-form-stack">
               <div class="form-group">
-                <label>نوع الرسم</label>
+                <label data-addin-i18n="lblChartType">نوع الرسم</label>
                 <select id="addinChartType" class="input">
-                  <option value="bar">أعمدة عمودية (Bar)</option>
-                  <option value="hbar">أعمدة أفقية (H-Bar)</option>
-                  <option value="line">خطي (Line)</option>
-                  <option value="donut">دائري (Donut)</option>
+                  <option value="bar" data-addin-i18n="optBar">أعمدة عمودية (Bar)</option>
+                  <option value="hbar" data-addin-i18n="optHBar">أعمدة أفقية (H-Bar)</option>
+                  <option value="line" data-addin-i18n="optLine">خطي (Line)</option>
+                  <option value="donut" data-addin-i18n="optDonut">دائري (Donut)</option>
                 </select>
               </div>
               <div class="form-group">
-                <label>المحور X</label>
+                <label data-addin-i18n="lblXAxis">المحور X</label>
                 <select id="addinChartX" class="input"></select>
               </div>
               <div class="form-group">
-                <label>العملية</label>
+                <label data-addin-i18n="lblOperation">العملية</label>
                 <select id="addinChartAgg" class="input">
-                  <option value="sum">المجموع (Sum)</option>
-                  <option value="avg">المتوسط (Avg)</option>
-                  <option value="count">العدد (Count)</option>
-                  <option value="max">الأعلى (Max)</option>
+                  <option value="sum" data-addin-i18n="optSum">المجموع (Sum)</option>
+                  <option value="avg" data-addin-i18n="optAvg">المتوسط (Avg)</option>
+                  <option value="count" data-addin-i18n="optCount">العدد (Count)</option>
+                  <option value="max" data-addin-i18n="optMax">الأعلى (Max)</option>
                 </select>
               </div>
               <div class="form-group">
-                <label>المحور Y</label>
+                <label data-addin-i18n="lblYAxis">المحور Y</label>
                 <select id="addinChartY" class="input"></select>
               </div>
             </div>
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
-              <button id="addinInsertChartBtn" class="btn addin-native-btn btn-sm">إدراج الرسم داخل Excel</button>
-              <button id="addinDownloadPngBtn" class="btn btn-secondary btn-sm">تحميل PNG</button>
+              <button id="addinInsertChartBtn" class="btn addin-native-btn btn-sm" data-addin-i18n="insertChartBtn">إدراج الرسم داخل Excel</button>
+              <button id="addinDownloadPngBtn" class="btn btn-secondary btn-sm" data-addin-i18n="downloadPngBtn">تحميل PNG</button>
             </div>
           </div>
           <div class="addin-card-compact">
@@ -268,10 +268,10 @@
 
   <!-- Modal -->
   <div id="modalBackdrop" class="modal-backdrop hidden">
-    <div id="modalDialog" class="modal-dialog" style="max-width:440px;">
+    <div id="modalDialog" class="modal-dialog" role="dialog" aria-modal="true" style="max-width:440px;">
       <div class="modal-header">
         <h3 id="modalTitle"></h3>
-        <button id="modalCloseBtn" class="icon-btn-sm">
+        <button id="modalCloseBtn" class="icon-btn-sm" aria-label="Close dialog">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
         </button>
       </div>

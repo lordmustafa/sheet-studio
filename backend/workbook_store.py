@@ -841,7 +841,8 @@ class WorkbookStore:
     def duplicate_sheet(self, source_name: str, new_name: Optional[str] = None) -> dict[str, Any]:
         with self._lock:
             src = self._get_sheet(source_name)
-            candidate = (new_name or f"{source_name} (Copy)").strip()
+            default_suffix = "(نسخة)" if _has_arabic(source_name) else "(Copy)"
+            candidate = (new_name or f"{source_name} {default_suffix}").strip()
             base = candidate
             idx = 2
             while candidate in self.sheets:

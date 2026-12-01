@@ -248,11 +248,22 @@ window.BrowserWorkbookEngine = (function () {
       const n = toNum(rowValues[c]);
       return n !== null ? String(n) : "0";
     });
-    expr = expr.replace(/\bround\s*\(/gi, "Math.round(").replace(/\babs\s*\(/gi, "Math.abs(").replace(/\bmin\s*\(/gi, "Math.min(").replace(/\bmax\s*\(/gi, "Math.max(");
-    if (!/^[0-9+\-*/().,\sMathroundbsminx]+$/.test(expr)) {
+    expr = expr
+      .replace(/\bround\s*\(/gi, "__round(")
+      .replace(/\babs\s*\(/gi, "Math.abs(")
+      .replace(/\bmin\s*\(/gi, "Math.min(")
+      .replace(/\bmax\s*\(/gi, "Math.max(");
+    if (!/^[0-9+\-*/().,_\sMathroundbsminx]+$/.test(expr)) {
       throw new Error("Unsupported formula characters");
     }
-    const res = Function(`"use strict"; return (${expr});`)();
+    const fn = new Function(
+      "__round",
+      `"use strict"; return (${expr});`
+    );
+    const res = fn((v, d = 0) => {
+      const factor = Math.pow(10, Math.max(0, Math.trunc(Number(d) || 0)));
+      return Math.round(Number(v) * factor) / factor;
+    });
     return Number.isFinite(res) ? Number(res.toFixed(4)) : 0;
   }
 
@@ -358,7 +369,12 @@ window.BrowserWorkbookEngine = (function () {
     m = path.match(/^\/api\/sheets\/([^/]+)\/duplicate$/);
     if (m) {
       const src = store.sheets.get(decodeURIComponent(m[1]));
-      const copyName = `${src.name} (Copy)`;
+      const suffix = document.documentElement.lang === "ar" ? "(نسخة)" : "(Copy)";
+      let copyName = `${src.name} ${suffix}`;
+      let n = 2;
+      while (store.sheets.has(copyName)) {
+        copyName = `${src.name} ${suffix} ${n++}`;
+      }
       store.sheets.set(copyName, JSON.parse(JSON.stringify({ ...src, name: copyName })));
       return overview();
     }

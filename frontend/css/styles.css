@@ -109,13 +109,30 @@ html, body {
   border-inline-end: none;
 }
 
+.sidebar-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(2, 6, 23, 0.56);
+  backdrop-filter: blur(2px);
+  z-index: 25;
+}
+
 .sidebar-brand {
   height: var(--topbar-height);
-  padding: 0 18px;
+  padding: 0 14px 0 16px;
   display: flex;
   align-items: center;
-  gap: 12px;
+  justify-content: space-between;
+  gap: 10px;
   border-bottom: 1px solid var(--border);
+}
+
+.sidebar-brand-link {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  cursor: pointer;
+  min-width: 0;
 }
 
 .brand-logo svg {
@@ -432,6 +449,7 @@ html, body {
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
+  text-decoration: none;
   transition: all var(--transition);
 }
 
@@ -938,6 +956,7 @@ html, body {
   font-weight: 700;
   cursor: pointer;
   white-space: nowrap;
+  text-decoration: none;
   transition: all var(--transition);
 }
 
@@ -1498,19 +1517,21 @@ textarea.input {
 
 @keyframes spin { to { transform: rotate(360deg); } }
 
-/* Toasts */
+/* Toasts — positioned at top-end so they never cover pagination or modal buttons */
 .toast-container {
   position: fixed;
-  bottom: 20px;
-  inset-inline-end: 20px;
+  top: 74px;
+  inset-inline-end: 18px;
   display: flex;
   flex-direction: column;
   gap: 8px;
   z-index: 300;
-  max-width: 420px;
+  max-width: min(410px, calc(100vw - 32px));
+  pointer-events: none;
 }
 
 .toast {
+  pointer-events: auto;
   background: var(--surface);
   color: var(--text);
   border: 1px solid var(--border-strong);
@@ -1604,11 +1625,62 @@ textarea.input {
   .form-grid-4, .form-grid-5 { grid-template-columns: repeat(2, 1fr); }
 }
 
+@media (max-width: 900px) {
+  .sidebar {
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    inset-inline-start: 0;
+    box-shadow: var(--shadow);
+  }
+}
+
 @media (max-width: 768px) {
-  .sidebar { position: fixed; top: 0; bottom: 0; inset-inline-start: 0; }
   .hide-sm { display: none; }
+  .topbar {
+    height: auto;
+    padding: 10px 12px;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .topbar-left {
+    order: 2;
+    flex: 1 1 100%;
+    width: 100%;
+  }
+  .topbar-right {
+    order: 1;
+    width: 100%;
+    justify-content: space-between;
+  }
+  .url-bar-form {
+    max-width: none;
+    width: 100%;
+  }
+  .url-input-wrap {
+    min-width: 0;
+  }
+  .main-content {
+    padding: 14px 12px 28px;
+  }
+  .hero-card {
+    padding: 24px 16px;
+  }
   .hero-url-form { flex-direction: column; }
   .form-grid-2, .form-grid-4, .form-grid-5 { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 580px) {
+  .tabs-bar {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 6px;
+  }
+  .tab-btn {
+    justify-content: center;
+    padding: 8px 8px;
+    font-size: 12.5px;
+  }
 }
 
 /* Print Styles */

@@ -252,6 +252,19 @@ body.addin-body {
   padding: 7px 9px;
 }
 
+.addin-sticky-act {
+  position: sticky;
+  inset-inline-end: 0;
+  background: var(--surface);
+  box-shadow: -4px 0 10px rgba(0, 0, 0, 0.12);
+  z-index: 3;
+}
+
+.addin-table-wrap .data-table thead th.addin-sticky-act {
+  background: var(--table-head);
+  z-index: 6;
+}
+
 .addin-native-btn {
   background: linear-gradient(135deg, #10b981, #059669);
   color: #fff;
@@ -291,7 +304,7 @@ body.addin-body {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 7px 10px;
+  padding: 8px 14px;
   background: var(--table-foot);
   border-top: 1px solid var(--border-strong);
   overflow-x: auto;
