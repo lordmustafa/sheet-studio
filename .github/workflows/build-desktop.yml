@@ -1,0 +1,50 @@
+name: Build Standalone Desktop Apps (Windows .exe & macOS)
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            artifact_name: SheetStudio-Windows-x64
+          - os: macos-latest
+            artifact_name: SheetStudio-macOS
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies & PyInstaller
+        run: |
+          pip install -r requirements.txt pyinstaller
+
+      - name: Build single-folder desktop bundle
+        shell: bash
+        run: |
+          SEP=":"
+          if [[ "$RUNNER_OS" == "Windows" ]]; then SEP=";"; fi
+          pyinstaller --noconfirm --clean --name SheetStudio \
+            --add-data "frontend${SEP}frontend" \
+            --add-data "addin${SEP}addin" \
+            --hidden-import backend.main \
+            app.py
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact_name }}
+          path: dist/SheetStudio

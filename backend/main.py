@@ -1,0 +1,597 @@
+"""FastAPI server exposing all SheetStudio workbook, sheet, analytics, pivot, cleaning,
+export, and Microsoft Graph authentication APIs, plus the static frontend SPA.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any, Optional
+from urllib.parse import quote
+
+from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, Response
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from backend.excel_fetcher import ExcelFetchError, fetch_excel_from_url
+from backend.ms_graph import MicrosoftGraphManager
+from backend.sample_workbook import generate_sample_workbook_bytes
+from backend.workbook_store import WorkbookStore
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+FRONTEND_DIR = ROOT_DIR / "frontend"
+DATA_DIR = ROOT_DIR / "data"
+
+app = FastAPI(title="SheetStudio API", version="1.0.0")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+store = WorkbookStore(DATA_DIR)
+graph_manager = MicrosoftGraphManager()
+
+
+# --- Pydantic Request Schemas ---
+
+
+class LoadUrlRequest(BaseModel):
+    url: str
+
+
+class QuerySheetRequest(BaseModel):
+    search: str = ""
+    filters: list[dict[str, Any]] = Field(default_factory=list)
+    sort_by: Optional[str] = None
+    sort_dir: str = "asc"
+    page: int = 1
+    page_size: int = 50
+
+
+class RowValuesRequest(BaseModel):
+    values: dict[str, Any] = Field(default_factory=dict)
+
+
+class PatchCellRequest(BaseModel):
+    column: str
+    value: Any = ""
+
+
+class DeleteRowsRequest(BaseModel):
+    row_ids: list[int]
+
+
+class AddColumnRequest(BaseModel):
+    name: str
+    default_value: Any = ""
+    formula: Optional[str] = None
+
+
+class RenameColumnRequest(BaseModel):
+    old_name: str
+    new_name: str
+
+
+class CreateSheetRequest(BaseModel):
+    name: str
+    columns: list[str] = Field(default_factory=list)
+
+
+class RenameSheetRequest(BaseModel):
+    new_name: str
+
+
+class DuplicateSheetRequest(BaseModel):
+    new_name: Optional[str] = None
+
+
+class FindReplaceRequest(BaseModel):
+    find_text: str
+    replace_text: str = ""
+    column: Optional[str] = None
+    match_case: bool = False
+
+
+class RemoveDuplicatesRequest(BaseModel):
+    columns: Optional[list[str]] = None
+
+
+class FillEmptyRequest(BaseModel):
+    column: str
+    fill_value: Any = ""
+
+
+class PivotRequest(BaseModel):
+    group_by: str
+    value_col: Optional[str] = None
+    agg: str = "count"
+    limit: int = 25
+
+
+class GraphTokenRequest(BaseModel):
+    access_token: str
+
+
+class GraphDeviceCodeRequest(BaseModel):
+    client_id: str
+    tenant_id: str = "common"
+
+
+class DeleteHistoryRequest(BaseModel):
+    url: str
+
+
+# --- Helpers ---
+
+
+def _content_disposition(filename: str) -> str:
+    safe_ascii = "".join(c if 32 <= ord(c) < 127 and c not in '"\\' else "_" for c in filename)
+    encoded = quote(filename, safe="")
+    return f"attachment; filename=\"{safe_ascii}\"; filename*=UTF-8''{encoded}"
+
+
+# --- Workbook Loading & Meta Endpoints ---
+
+
+@app.get("/api/health")
+async def health() -> dict[str, Any]:
+    return {"status": "ok", "app": "SheetStudio"}
+
+
+@app.get("/api/workbook")
+async def get_workbook() -> dict[str, Any]:
+    return store.get_workbook_overview()
+
+
+@app.post("/api/workbook/load-url")
+async def load_from_url(req: LoadUrlRequest) -> dict[str, Any]:
+    token = graph_manager.state.access_token
+    try:
+        fetched = await fetch_excel_from_url(req.url, access_token=token)
+        overview = store.load_workbook(
+            data=fetched.content,
+            file_format=fetched.file_format,
+            filename=fetched.filename,
+            source_url=fetched.source_url,
+            provider=fetched.provider,
+            graph_drive_id=fetched.graph_drive_id,
+            graph_item_id=fetched.graph_item_id,
+        )
+        return overview
+    except ExcelFetchError as exc:
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail={
+                "code": exc.code,
+                "message": exc.message,
+                "hint_ar": exc.hint_ar,
+                "hint_en": exc.hint_en,
+            },
+        )
+    except Exception as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "code": "PARSE_ERROR",
+                "message": str(exc),
+                "hint_ar": f"تعذر قراءة بنية ملف الإكسل: {exc}",
+                "hint_en": f"Failed to parse Excel workbook: {exc}",
+            },
+        )
+
+
+@app.post("/api/workbook/refresh")
+async def refresh_workbook() -> dict[str, Any]:
+    if not store.source_url:
+        raise HTTPException(status_code=400, detail="Current workbook was not loaded from a link.")
+    return await load_from_url(LoadUrlRequest(url=store.source_url))
+
+
+@app.post("/api/workbook/upload")
+async def upload_workbook(file: UploadFile = File(...)) -> dict[str, Any]:
+    data = await file.read()
+    filename = file.filename or "uploaded.xlsx"
+    suffix = Path(filename).suffix.lower().lstrip(".")
+    if suffix not in ("xlsx", "xlsm", "xltx", "xls", "csv"):
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "code": "INVALID_FORMAT",
+                "message": "Unsupported file type.",
+                "hint_ar": "يرجى رفع ملف إكسل بصيغة .xlsx أو .xlsm أو .xls أو .csv.",
+                "hint_en": "Please upload a valid .xlsx, .xlsm, .xls, or .csv file.",
+            },
+        )
+    try:
+        return store.load_workbook(
+            data=data,
+            file_format=suffix,
+            filename=filename,
+            source_url=None,
+            provider="upload",
+        )
+    except Exception as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "code": "PARSE_ERROR",
+                "message": str(exc),
+                "hint_ar": f"تعذر قراءة الملف: {exc}",
+                "hint_en": f"Failed to parse file: {exc}",
+            },
+        )
+
+
+@app.post("/api/workbook/load-demo")
+async def load_demo_workbook() -> dict[str, Any]:
+    data = generate_sample_workbook_bytes()
+    return store.load_workbook(
+        data=data,
+        file_format="xlsx",
+        filename="تقرير_الشركة_التجريبي.xlsx",
+        source_url=None,
+        provider="demo",
+    )
+
+
+@app.get("/api/history")
+async def get_history() -> dict[str, Any]:
+    return {"items": store.get_recent_links()}
+
+
+@app.post("/api/history/delete")
+async def delete_history(req: DeleteHistoryRequest) -> dict[str, Any]:
+    return {"items": store.delete_recent_link(req.url)}
+
+
+# --- Sheet Management Endpoints ---
+
+
+@app.post("/api/sheets")
+async def create_sheet(req: CreateSheetRequest) -> dict[str, Any]:
+    try:
+        return store.create_sheet(req.name, req.columns)
+    except (ValueError, KeyError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/sheets/{sheet_name}/rename")
+async def rename_sheet(sheet_name: str, req: RenameSheetRequest) -> dict[str, Any]:
+    try:
+        return store.rename_sheet(sheet_name, req.new_name)
+    except (ValueError, KeyError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/sheets/{sheet_name}/duplicate")
+async def duplicate_sheet(sheet_name: str, req: DuplicateSheetRequest) -> dict[str, Any]:
+    try:
+        return store.duplicate_sheet(sheet_name, req.new_name)
+    except (ValueError, KeyError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.delete("/api/sheets/{sheet_name}")
+async def delete_sheet(sheet_name: str) -> dict[str, Any]:
+    try:
+        return store.delete_sheet(sheet_name)
+    except (ValueError, KeyError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+# --- Sheet Data Query & CRUD Endpoints ---
+
+
+@app.post("/api/sheet/{sheet_name}/query")
+async def query_sheet(sheet_name: str, req: QuerySheetRequest) -> dict[str, Any]:
+    try:
+        return store.query_sheet(
+            sheet_name=sheet_name,
+            search=req.search,
+            filters=req.filters,
+            sort_by=req.sort_by,
+            sort_dir=req.sort_dir,
+            page=req.page,
+            page_size=req.page_size,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.post("/api/sheet/{sheet_name}/rows")
+async def add_row(sheet_name: str, req: RowValuesRequest) -> dict[str, Any]:
+    try:
+        return {"row": store.add_row(sheet_name, req.values), "workbook": store.get_workbook_overview()}
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.post("/api/sheet/{sheet_name}/rows/delete")
+async def delete_rows(sheet_name: str, req: DeleteRowsRequest) -> dict[str, Any]:
+    try:
+        deleted = store.delete_rows(sheet_name, req.row_ids)
+        return {"deleted": deleted, "workbook": store.get_workbook_overview()}
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.put("/api/sheet/{sheet_name}/rows/{row_id}")
+async def update_row(sheet_name: str, row_id: int, req: RowValuesRequest) -> dict[str, Any]:
+    try:
+        return {"row": store.update_row(sheet_name, row_id, req.values)}
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.patch("/api/sheet/{sheet_name}/rows/{row_id}/cell")
+async def patch_cell(sheet_name: str, row_id: int, req: PatchCellRequest) -> dict[str, Any]:
+    try:
+        return {"row": store.patch_cell(sheet_name, row_id, req.column, req.value)}
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.post("/api/sheet/{sheet_name}/rows/{row_id}/duplicate")
+async def duplicate_row(sheet_name: str, row_id: int) -> dict[str, Any]:
+    try:
+        return {"row": store.duplicate_row(sheet_name, row_id), "workbook": store.get_workbook_overview()}
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+# --- Column Operations ---
+
+
+@app.post("/api/sheet/{sheet_name}/columns")
+async def add_column(sheet_name: str, req: AddColumnRequest) -> dict[str, Any]:
+    try:
+        meta = store.add_column(sheet_name, req.name, req.default_value, req.formula)
+        return {"sheet": meta, "workbook": store.get_workbook_overview()}
+    except (ValueError, KeyError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/sheet/{sheet_name}/columns/rename")
+async def rename_column(sheet_name: str, req: RenameColumnRequest) -> dict[str, Any]:
+    try:
+        meta = store.rename_column(sheet_name, req.old_name, req.new_name)
+        return {"sheet": meta, "workbook": store.get_workbook_overview()}
+    except (ValueError, KeyError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/sheet/{sheet_name}/columns/delete")
+async def delete_column(sheet_name: str, body: dict[str, str]) -> dict[str, Any]:
+    try:
+        meta = store.delete_column(sheet_name, body.get("name", ""))
+        return {"sheet": meta, "workbook": store.get_workbook_overview()}
+    except (ValueError, KeyError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+# --- Cleaning, Undo/Redo, Analytics, Pivot ---
+
+
+@app.post("/api/sheet/{sheet_name}/tools/find-replace")
+async def find_replace(sheet_name: str, req: FindReplaceRequest) -> dict[str, Any]:
+    try:
+        return store.find_replace(sheet_name, req.find_text, req.replace_text, req.column, req.match_case)
+    except (ValueError, KeyError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/sheet/{sheet_name}/tools/remove-duplicates")
+async def remove_duplicates(sheet_name: str, req: RemoveDuplicatesRequest) -> dict[str, Any]:
+    try:
+        res = store.remove_duplicates(sheet_name, req.columns)
+        res["workbook"] = store.get_workbook_overview()
+        return res
+    except (ValueError, KeyError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/sheet/{sheet_name}/tools/trim")
+async def trim_whitespace(sheet_name: str) -> dict[str, Any]:
+    try:
+        return store.trim_whitespace(sheet_name)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.post("/api/sheet/{sheet_name}/tools/fill-empty")
+async def fill_empty(sheet_name: str, req: FillEmptyRequest) -> dict[str, Any]:
+    try:
+        return store.fill_empty(sheet_name, req.column, req.fill_value)
+    except (ValueError, KeyError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/sheet/{sheet_name}/undo")
+async def undo_sheet(sheet_name: str) -> dict[str, Any]:
+    try:
+        res = store.undo(sheet_name)
+        res["workbook"] = store.get_workbook_overview()
+        return res
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.post("/api/sheet/{sheet_name}/redo")
+async def redo_sheet(sheet_name: str) -> dict[str, Any]:
+    try:
+        res = store.redo(sheet_name)
+        res["workbook"] = store.get_workbook_overview()
+        return res
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.get("/api/sheet/{sheet_name}/analytics")
+async def sheet_analytics(sheet_name: str) -> dict[str, Any]:
+    try:
+        return store.get_sheet_analytics(sheet_name)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.post("/api/sheet/{sheet_name}/pivot")
+async def sheet_pivot(sheet_name: str, req: PivotRequest) -> dict[str, Any]:
+    try:
+        return store.compute_pivot(sheet_name, req.group_by, req.value_col, req.agg, req.limit)
+    except (ValueError, KeyError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+# --- Export Endpoints ---
+
+
+@app.get("/api/export/workbook")
+async def export_workbook() -> Response:
+    try:
+        content = store.export_workbook_xlsx()
+        base = Path(store.filename or "workbook.xlsx").stem
+        out_name = f"{base}_updated.xlsx"
+        return Response(
+            content=content,
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={"Content-Disposition": _content_disposition(out_name)},
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/export/sheet/{fmt}/{sheet_name}")
+async def export_sheet(fmt: str, sheet_name: str) -> Response:
+    try:
+        fmt_l = fmt.lower()
+        if fmt_l == "xlsx":
+            content = store.export_sheet_xlsx(sheet_name)
+            return Response(
+                content=content,
+                media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                headers={"Content-Disposition": _content_disposition(f"{sheet_name}.xlsx")},
+            )
+        if fmt_l == "csv":
+            content = store.export_sheet_csv(sheet_name)
+            return Response(
+                content=content,
+                media_type="text/csv; charset=utf-8",
+                headers={"Content-Disposition": _content_disposition(f"{sheet_name}.csv")},
+            )
+        if fmt_l == "json":
+            content = store.export_sheet_json(sheet_name)
+            return Response(
+                content=content,
+                media_type="application/json; charset=utf-8",
+                headers={"Content-Disposition": _content_disposition(f"{sheet_name}.json")},
+            )
+        raise HTTPException(status_code=400, detail="Format must be xlsx, csv, or json.")
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+# --- Microsoft Graph Auth & Cloud Sync Endpoints ---
+
+
+@app.get("/api/auth/graph/status")
+async def graph_status() -> dict[str, Any]:
+    return graph_manager.get_status()
+
+
+@app.post("/api/auth/graph/token")
+async def graph_set_token(req: GraphTokenRequest) -> dict[str, Any]:
+    try:
+        return graph_manager.set_manual_token(req.access_token)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/auth/graph/device-code")
+async def graph_device_code(req: GraphDeviceCodeRequest) -> dict[str, Any]:
+    try:
+        return graph_manager.start_device_code_flow(req.client_id, req.tenant_id)
+    except (ValueError, RuntimeError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/auth/graph/signout")
+async def graph_signout() -> dict[str, Any]:
+    return graph_manager.sign_out()
+
+
+@app.post("/api/workbook/push-graph")
+async def push_to_graph() -> dict[str, Any]:
+    if not store.graph_drive_id or not store.graph_item_id:
+        raise HTTPException(
+            status_code=400,
+            detail="This workbook was not loaded via authenticated Microsoft Graph.",
+        )
+    try:
+        xlsx_bytes = store.export_workbook_xlsx()
+        result = await graph_manager.push_workbook(store.graph_drive_id, store.graph_item_id, xlsx_bytes)
+        store.dirty = False
+        return {"synced": True, "name": result.get("name"), "webUrl": result.get("webUrl")}
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+# --- Frontend Static Hosting & Office Add-in Entry ---
+
+app.mount("/static", StaticFiles(directory=str(FRONTEND_DIR)), name="static")
+app.mount("/css", StaticFiles(directory=str(FRONTEND_DIR / "css")), name="css")
+app.mount("/js", StaticFiles(directory=str(FRONTEND_DIR / "js")), name="js")
+app.mount("/assets", StaticFiles(directory=str(FRONTEND_DIR / "assets")), name="assets")
+
+
+@app.get("/")
+@app.get("/index.html")
+async def serve_index() -> FileResponse:
+    return FileResponse(str(FRONTEND_DIR / "index.html"))
+
+
+@app.get("/addin")
+@app.get("/addin/")
+@app.get("/addin.html")
+async def serve_addin() -> FileResponse:
+    return FileResponse(str(FRONTEND_DIR / "addin.html"))
+
+
+@app.get("/manifest.xml")
+async def serve_manifest() -> FileResponse:
+    manifest_path = ROOT_DIR / "addin" / "manifest.xml"
+    return FileResponse(
+        str(manifest_path),
+        media_type="application/xml",
+        filename="SheetStudio_Local_Manifest.xml",
+    )
+
+
+@app.get("/SheetStudio_Cloud_Manifest.xml")
+async def serve_cloud_manifest() -> FileResponse:
+    cloud_path = ROOT_DIR / "addin" / "manifest.cloud.xml"
+    target = cloud_path if cloud_path.exists() else (ROOT_DIR / "addin" / "manifest.xml")
+    return FileResponse(
+        str(target),
+        media_type="application/xml",
+        filename="SheetStudio_Cloud_Manifest.xml",
+    )
+
+
+@app.get("/site.webmanifest")
+async def serve_webmanifest() -> FileResponse:
+    return FileResponse(str(FRONTEND_DIR / "site.webmanifest"), media_type="application/manifest+json")
+
+
+@app.get("/robots.txt")
+async def serve_robots() -> FileResponse:
+    return FileResponse(str(FRONTEND_DIR / "robots.txt"), media_type="text/plain")
+
+
+@app.get("/sitemap.xml")
+async def serve_sitemap() -> FileResponse:
+    return FileResponse(str(FRONTEND_DIR / "sitemap.xml"), media_type="application/xml")

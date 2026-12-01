@@ -1,0 +1,311 @@
+/* SheetStudio Office Add-in Taskpane Styles (optimized for 320px - 900px Excel side pane) */
+
+body.addin-body {
+  background: var(--bg);
+  overflow: hidden;
+}
+
+.addin-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  overflow: hidden;
+}
+
+/* Compact Add-in Header */
+.addin-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  background: var(--bg-subtle);
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.addin-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.addin-brand svg {
+  width: 26px;
+  height: 26px;
+  flex-shrink: 0;
+}
+
+.addin-brand-title {
+  font-size: 14px;
+  font-weight: 800;
+  line-height: 1.15;
+}
+
+.addin-mode-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.addin-mode-pill.preview {
+  background: rgba(245, 158, 11, 0.16);
+  color: var(--amber);
+}
+
+.addin-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+/* Preview Banner (only shown when opened outside Excel) */
+.addin-preview-banner {
+  background: rgba(245, 158, 11, 0.12);
+  border-bottom: 1px solid rgba(245, 158, 11, 0.3);
+  padding: 8px 12px;
+  font-size: 11.5px;
+  color: var(--text);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+/* Sheet Switcher Strip */
+.sheet-strip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+  flex-shrink: 0;
+}
+
+.sheet-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text-muted);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all var(--transition);
+}
+
+.sheet-pill:hover {
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.sheet-pill.active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.sheet-pill .pill-cnt {
+  font-size: 10.5px;
+  opacity: 0.85;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.14);
+}
+
+/* Sub-tabs compact */
+.addin-tabs {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+  padding: 8px 10px;
+  background: var(--bg-subtle);
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.addin-tab-btn {
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  border-radius: var(--radius-sm);
+  padding: 6px 4px;
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  transition: all var(--transition);
+}
+
+.addin-tab-btn svg {
+  width: 15px;
+  height: 15px;
+}
+
+.addin-tab-btn:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.addin-tab-btn.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: rgba(16, 185, 129, 0.35);
+}
+
+/* Main Scrollable Body */
+.addin-main {
+  flex: 1;
+  overflow-y: auto;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.addin-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 10px;
+}
+
+.addin-toolbar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.addin-toolbar-actions .btn-sm {
+  height: 31px;
+  padding: 4px 9px;
+  font-size: 11.5px;
+}
+
+.addin-sheet-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.addin-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
+  gap: 8px;
+}
+
+.addin-kpi-grid .kpi-card {
+  padding: 11px 12px;
+}
+
+.addin-kpi-grid .kpi-value {
+  font-size: 18px;
+}
+
+.addin-form-stack {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 8px;
+}
+
+.addin-table-wrap {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+
+.addin-table-wrap .table-scroll {
+  max-height: 390px;
+}
+
+.addin-table-wrap .data-table {
+  font-size: 12px;
+}
+
+.addin-table-wrap .data-table thead th,
+.addin-table-wrap .data-table tbody td {
+  padding: 7px 9px;
+}
+
+.addin-native-btn {
+  background: linear-gradient(135deg, #10b981, #059669);
+  color: #fff;
+  border: none;
+}
+
+.addin-native-btn:hover {
+  filter: brightness(1.08);
+}
+
+.addin-chart-box {
+  width: 100%;
+  height: 250px;
+  position: relative;
+}
+
+.excel-row-jump {
+  color: var(--blue);
+}
+
+.addin-card-compact {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.addin-card-compact h3 {
+  font-size: 13.5px;
+  font-weight: 800;
+}
+
+.addin-summary-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  background: var(--table-foot);
+  border-top: 1px solid var(--border-strong);
+  overflow-x: auto;
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+.addin-sum-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  white-space: nowrap;
+}

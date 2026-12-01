@@ -1,0 +1,1228 @@
+"""Multi-sheet Excel workbook store with full per-sheet CRUD, analytics, pivot, cleaning,
+formula columns, undo/redo, and styled multi-format export.
+"""
+
+from __future__ import annotations
+
+import ast
+import copy
+import csv
+import io
+import json
+import math
+import operator
+import re
+import statistics
+import threading
+from dataclasses import dataclass, field
+from datetime import date, datetime
+from pathlib import Path
+from typing import Any, Optional
+
+import openpyxl
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+from openpyxl.utils import get_column_letter
+
+try:
+    import xlrd
+except ImportError:  # pragma: no cover
+    xlrd = None  # type: ignore
+
+MAX_HISTORY = 30
+ARABIC_RE = re.compile(r"[\u0600-\u06FF]")
+EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}([ T]\d{2}:\d{2}(:\d{2})?)?$")
+
+
+def _has_arabic(text: str) -> bool:
+    return bool(ARABIC_RE.search(text or ""))
+
+
+def _to_number(val: Any) -> Optional[float]:
+    if val is None or isinstance(val, bool):
+        return None
+    if isinstance(val, (int, float)):
+        if math.isnan(val) or math.isinf(val):
+            return None
+        return float(val)
+    s = str(val).strip()
+    if not s:
+        return None
+    # Strip common currency symbols, thousands separators, and percent sign
+    cleaned = s.replace(",", "").replace("٬", "").replace("$", "").replace("€", "").replace("£", "").replace("د.ع", "").replace("ر.س", "").replace("SAR", "").replace("USD", "").replace("IQD", "").strip()
+    is_pct = cleaned.endswith("%")
+    if is_pct:
+        cleaned = cleaned[:-1].strip()
+    # Convert Arabic-Indic digits to Western digits
+    trans = str.maketrans("٠١٢٣٤٥٦٧٨٩٫", "0123456789.")
+    cleaned = cleaned.translate(trans)
+    try:
+        num = float(cleaned)
+        if math.isnan(num) or math.isinf(num):
+            return None
+        return num
+    except ValueError:
+        return None
+
+
+def _normalize_cell_value(val: Any) -> Any:
+    if val is None:
+        return ""
+    if isinstance(val, datetime):
+        if val.hour == 0 and val.minute == 0 and val.second == 0:
+            return val.strftime("%Y-%m-%d")
+        return val.strftime("%Y-%m-%d %H:%M")
+    if isinstance(val, date):
+        return val.strftime("%Y-%m-%d")
+    if isinstance(val, bool):
+        return val
+    if isinstance(val, float):
+        if math.isnan(val) or math.isinf(val):
+            return ""
+        if val.is_integer():
+            return int(val)
+        return round(val, 6)
+    if isinstance(val, int):
+        return val
+    return str(val).strip()
+
+
+def _coerce_input_value(val: Any) -> Any:
+    if val is None:
+        return ""
+    if isinstance(val, (int, float, bool)):
+        return val
+    s = str(val).strip()
+    if s == "":
+        return ""
+    low = s.lower()
+    if low == "true":
+        return True
+    if low == "false":
+        return False
+    # Try strict integer/float conversion only for plain numeric strings (preserve leading zeros like phone/IDs)
+    if re.fullmatch(r"-?(0|[1-9]\d*)", s):
+        try:
+            return int(s)
+        except ValueError:
+            pass
+    if re.fullmatch(r"-?(0|[1-9]\d*)\.\d+", s):
+        try:
+            return float(s)
+        except ValueError:
+            pass
+    return s
+
+
+# Safe math expression evaluator for computed columns (no eval/exec)
+_ALLOWED_BINOPS = {
+    ast.Add: operator.add,
+    ast.Sub: operator.sub,
+    ast.Mult: operator.mul,
+    ast.Div: lambda a, b: a / b if b != 0 else 0.0,
+    ast.FloorDiv: lambda a, b: a // b if b != 0 else 0.0,
+    ast.Mod: lambda a, b: a % b if b != 0 else 0.0,
+    ast.Pow: lambda a, b: a ** b if abs(b) <= 12 else 0.0,
+}
+_ALLOWED_UNARYOPS = {
+    ast.UAdd: operator.pos,
+    ast.USub: operator.neg,
+}
+_ALLOWED_FUNCS = {
+    "abs": abs,
+    "round": lambda val, ndigits=0: round(val, int(ndigits)),
+    "min": min,
+    "max": max,
+}
+
+
+def _safe_eval_ast(node: ast.AST, env: dict[str, float]) -> float:
+    if isinstance(node, ast.Expression):
+        return _safe_eval_ast(node.body, env)
+    if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
+        return float(node.value)
+    if isinstance(node, ast.Name):
+        if node.id in env:
+            return env[node.id]
+        raise ValueError(f"Unknown variable: {node.id}")
+    if isinstance(node, ast.BinOp) and type(node.op) in _ALLOWED_BINOPS:
+        left = _safe_eval_ast(node.left, env)
+        right = _safe_eval_ast(node.right, env)
+        return float(_ALLOWED_BINOPS[type(node.op)](left, right))
+    if isinstance(node, ast.UnaryOp) and type(node.op) in _ALLOWED_UNARYOPS:
+        return float(_ALLOWED_UNARYOPS[type(node.op)](_safe_eval_ast(node.operand, env)))
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in _ALLOWED_FUNCS:
+        args = [_safe_eval_ast(arg, env) for arg in node.args]
+        return float(_ALLOWED_FUNCS[node.func.id](*args))
+    raise ValueError("Unsupported formula syntax. Use +, -, *, /, (), round(), abs(), min(), max(), and [Column Name].")
+
+
+def evaluate_row_formula(formula: str, row_values: dict[str, Any], columns: list[str]) -> Any:
+    """Evaluate a formula referencing columns via `[Column Name]` syntax."""
+    expr = formula.strip()
+    if expr.startswith("="):
+        expr = expr[1:].strip()
+    env: dict[str, float] = {}
+    col_map = {c: f"__col_{idx}" for idx, c in enumerate(columns)}
+
+    def repl(match: re.Match[str]) -> str:
+        col_name = match.group(1).strip()
+        if col_name not in col_map:
+            raise ValueError(f"Column not found in formula: [{col_name}]")
+        var = col_map[col_name]
+        num = _to_number(row_values.get(col_name))
+        env[var] = num if num is not None else 0.0
+        return var
+
+    substituted = re.sub(r"\[([^\]]+)\]", repl, expr)
+    try:
+        tree = ast.parse(substituted, mode="eval")
+        val = _safe_eval_ast(tree, env)
+    except ValueError:
+        raise
+    except Exception as exc:
+        raise ValueError(f"Invalid formula expression: {exc}") from exc
+    if math.isnan(val) or math.isinf(val):
+        return ""
+    if abs(val - round(val)) < 1e-9:
+        return int(round(val))
+    return round(val, 4)
+
+
+@dataclass
+class SheetData:
+    name: str
+    columns: list[str]
+    rows: list[dict[str, Any]]  # Each row has {"_id": int, "values": {col: val}}
+    next_id: int = 1
+    undo_stack: list[tuple[list[str], list[dict[str, Any]]]] = field(default_factory=list)
+    redo_stack: list[tuple[list[str], list[dict[str, Any]]]] = field(default_factory=list)
+
+    def push_undo(self) -> None:
+        self.undo_stack.append((copy.deepcopy(self.columns), copy.deepcopy(self.rows)))
+        if len(self.undo_stack) > MAX_HISTORY:
+            self.undo_stack.pop(0)
+        self.redo_stack.clear()
+
+    def undo(self) -> bool:
+        if not self.undo_stack:
+            return False
+        self.redo_stack.append((copy.deepcopy(self.columns), copy.deepcopy(self.rows)))
+        self.columns, self.rows = self.undo_stack.pop()
+        return True
+
+    def redo(self) -> bool:
+        if not self.redo_stack:
+            return False
+        self.undo_stack.append((copy.deepcopy(self.columns), copy.deepcopy(self.rows)))
+        self.columns, self.rows = self.redo_stack.pop()
+        return True
+
+    def infer_column_types(self) -> dict[str, str]:
+        types: dict[str, str] = {}
+        sample_rows = self.rows[:400]
+        for col in self.columns:
+            non_empty = [r["values"].get(col) for r in sample_rows if r["values"].get(col) not in ("", None)]
+            if not non_empty:
+                types[col] = "text"
+                continue
+            total = len(non_empty)
+            bool_cnt = sum(1 for v in non_empty if isinstance(v, bool))
+            num_cnt = sum(1 for v in non_empty if _to_number(v) is not None)
+            date_cnt = sum(1 for v in non_empty if isinstance(v, str) and ISO_DATE_RE.match(v.strip()))
+            email_cnt = sum(1 for v in non_empty if isinstance(v, str) and EMAIL_RE.match(v.strip()))
+
+            if bool_cnt / total >= 0.8:
+                types[col] = "boolean"
+            elif num_cnt / total >= 0.8:
+                types[col] = "number"
+            elif date_cnt / total >= 0.8:
+                types[col] = "date"
+            elif email_cnt / total >= 0.8:
+                types[col] = "email"
+            else:
+                types[col] = "text"
+        return types
+
+    def summary_meta(self) -> dict[str, Any]:
+        col_types = self.infer_column_types()
+        numeric_cols = [c for c, t in col_types.items() if t == "number"]
+        # Pick an insightful low-cardinality categorical column for default Pivot / Chart X-axis
+        recommended_group = self.columns[0] if self.columns else None
+        text_cols = [c for c in self.columns if col_types.get(c) not in ("number", "email")]
+        if text_cols:
+            recommended_group = text_cols[0]
+            total = max(len(self.rows), 1)
+            for col in text_cols:
+                uniq = len({str(r["values"].get(col, "")).strip() for r in self.rows if r["values"].get(col) not in ("", None)})
+                if 2 <= uniq <= min(15, max(2, total - 1)):
+                    recommended_group = col
+                    break
+        recommended_value = numeric_cols[-1] if numeric_cols else None
+        return {
+            "name": self.name,
+            "row_count": len(self.rows),
+            "col_count": len(self.columns),
+            "columns": self.columns,
+            "column_types": col_types,
+            "numeric_columns": numeric_cols,
+            "recommended_group_col": recommended_group,
+            "recommended_value_col": recommended_value,
+            "can_undo": len(self.undo_stack) > 0,
+            "can_redo": len(self.redo_stack) > 0,
+        }
+
+
+def _detect_header_index(raw_rows: list[list[Any]]) -> int:
+    """Heuristically pick the header row, skipping blank rows or single-cell title banners."""
+    max_scan = min(len(raw_rows), 12)
+    best_idx = 0
+    best_score = -1.0
+
+    for idx in range(max_scan):
+        row = raw_rows[idx]
+        non_empty = [c for c in row if c not in (None, "")]
+        if not non_empty:
+            continue
+        str_cnt = sum(1 for c in non_empty if isinstance(c, str) and _to_number(c) is None)
+        # Prefer rows with multiple non-empty string headers
+        score = len(non_empty) * 2.0 + str_cnt * 1.5 - idx * 0.25
+        # Penalize single-cell title banners if a richer row follows soon after
+        if len(non_empty) == 1 and idx + 1 < max_scan:
+            next_non_empty = sum(1 for c in raw_rows[idx + 1] if c not in (None, ""))
+            if next_non_empty > 1:
+                score -= 5.0
+        if score > best_score:
+            best_score = score
+            best_idx = idx
+    return best_idx
+
+
+def _make_unique_headers(raw_header: list[Any], width: int) -> list[str]:
+    seen: dict[str, int] = {}
+    headers: list[str] = []
+    for i in range(width):
+        val = raw_header[i] if i < len(raw_header) else None
+        base = str(_normalize_cell_value(val)).strip() if val not in (None, "") else f"Column {i + 1}"
+        if not base:
+            base = f"Column {i + 1}"
+        if base in seen:
+            seen[base] += 1
+            headers.append(f"{base} ({seen[base]})")
+        else:
+            seen[base] = 1
+            headers.append(base)
+    return headers
+
+
+def _build_sheet_from_grid(name: str, raw_rows: list[list[Any]]) -> SheetData:
+    # Trim trailing completely empty rows
+    while raw_rows and all(c in (None, "") for c in raw_rows[-1]):
+        raw_rows.pop()
+
+    if not raw_rows:
+        return SheetData(name=name, columns=["Column 1"], rows=[], next_id=1)
+
+    header_idx = _detect_header_index(raw_rows)
+    header_row = raw_rows[header_idx]
+    data_rows = raw_rows[header_idx + 1 :]
+
+    # Determine effective column width (ignoring trailing all-empty columns)
+    max_width = max((len(r) for r in raw_rows[header_idx:]), default=1)
+    effective_width = 0
+    for col_i in range(max_width):
+        has_any = any(
+            col_i < len(r) and r[col_i] not in (None, "")
+            for r in [header_row] + data_rows
+        )
+        if has_any:
+            effective_width = col_i + 1
+    effective_width = max(effective_width, 1)
+
+    columns = _make_unique_headers(header_row, effective_width)
+    rows: list[dict[str, Any]] = []
+    next_id = 1
+    for raw in data_rows:
+        if all(c in (None, "") for c in raw[:effective_width]):
+            continue
+        values = {
+            columns[i]: _normalize_cell_value(raw[i] if i < len(raw) else None)
+            for i in range(effective_width)
+        }
+        rows.append({"_id": next_id, "values": values})
+        next_id += 1
+
+    return SheetData(name=name, columns=columns, rows=rows, next_id=next_id)
+
+
+def parse_excel_bytes(data: bytes, file_format: str, filename: str = "workbook.xlsx") -> dict[str, SheetData]:
+    """Parse .xlsx / .xlsm / .xls / .csv bytes into ordered dict of SheetData."""
+    fmt = file_format.lower().lstrip(".")
+    sheets: dict[str, SheetData] = {}
+
+    if fmt in ("xlsx", "xlsm", "xltx"):
+        wb = openpyxl.load_workbook(io.BytesIO(data), data_only=True, read_only=False)
+        try:
+            for sheet_name in wb.sheetnames:
+                ws = wb[sheet_name]
+                # Unmerge cells by filling merged region top-left value if needed
+                merged_values: dict[tuple[int, int], Any] = {}
+                for merged in ws.merged_cells.ranges:
+                    top_left = ws.cell(merged.min_row, merged.min_col).value
+                    for r in range(merged.min_row, merged.max_row + 1):
+                        for c in range(merged.min_col, merged.max_col + 1):
+                            merged_values[(r, c)] = top_left
+
+                raw_rows: list[list[Any]] = []
+                for r_idx, row in enumerate(ws.iter_rows(values_only=True), start=1):
+                    row_list = list(row)
+                    if merged_values:
+                        for c_idx in range(1, len(row_list) + 1):
+                            if row_list[c_idx - 1] is None and (r_idx, c_idx) in merged_values:
+                                row_list[c_idx - 1] = merged_values[(r_idx, c_idx)]
+                    raw_rows.append(row_list)
+
+                sheets[sheet_name] = _build_sheet_from_grid(sheet_name, raw_rows)
+        finally:
+            wb.close()
+
+    elif fmt == "xls":
+        if xlrd is None:
+            raise ValueError("xlrd is required to read legacy .xls files. Run: pip install xlrd")
+        book = xlrd.open_workbook(file_contents=data)
+        for sheet_name in book.sheet_names():
+            sh = book.sheet_by_name(sheet_name)
+            raw_rows = []
+            for r_idx in range(sh.nrows):
+                row_vals = []
+                for c_idx in range(sh.ncols):
+                    cell = sh.cell(r_idx, c_idx)
+                    if cell.ctype == xlrd.XL_CELL_DATE:
+                        dt = xlrd.xldate_as_datetime(cell.value, book.datemode)
+                        row_vals.append(dt)
+                    else:
+                        row_vals.append(cell.value)
+                raw_rows.append(row_vals)
+            sheets[sheet_name] = _build_sheet_from_grid(sheet_name, raw_rows)
+
+    elif fmt == "csv":
+        text = None
+        for enc in ("utf-8-sig", "utf-8", "cp1256", "latin-1"):
+            try:
+                text = data.decode(enc)
+                break
+            except UnicodeDecodeError:
+                continue
+        if text is None:
+            raise ValueError("Unable to decode CSV file encoding.")
+        reader = csv.reader(io.StringIO(text))
+        raw_rows = [list(r) for r in reader]
+        stem = Path(filename).stem or "Sheet1"
+        sheets[stem] = _build_sheet_from_grid(stem, raw_rows)
+
+    else:
+        raise ValueError(f"Unsupported file format: {fmt}")
+
+    if not sheets:
+        sheets["Sheet1"] = SheetData(name="Sheet1", columns=["Column 1"], rows=[], next_id=1)
+
+    return sheets
+
+
+class WorkbookStore:
+    """Thread-safe active workbook manager with full per-sheet operations and link history."""
+
+    def __init__(self, data_dir: Path) -> None:
+        self.data_dir = data_dir
+        self.data_dir.mkdir(parents=True, exist_ok=True)
+        self.history_file = self.data_dir / "recent_links.json"
+        self._lock = threading.RLock()
+
+        self.filename: Optional[str] = None
+        self.source_url: Optional[str] = None
+        self.provider: Optional[str] = None
+        self.loaded_at: Optional[str] = None
+        self.dirty: bool = False
+        self.graph_drive_id: Optional[str] = None
+        self.graph_item_id: Optional[str] = None
+        self.sheets: dict[str, SheetData] = {}
+
+    def _get_sheet(self, sheet_name: str) -> SheetData:
+        if sheet_name not in self.sheets:
+            raise KeyError(f"Sheet '{sheet_name}' not found.")
+        return self.sheets[sheet_name]
+
+    def load_workbook(
+        self,
+        data: bytes,
+        file_format: str,
+        filename: str,
+        source_url: Optional[str] = None,
+        provider: str = "upload",
+        graph_drive_id: Optional[str] = None,
+        graph_item_id: Optional[str] = None,
+    ) -> dict[str, Any]:
+        parsed = parse_excel_bytes(data, file_format, filename)
+        with self._lock:
+            self.sheets = parsed
+            self.filename = filename
+            self.source_url = source_url
+            self.provider = provider
+            self.loaded_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            self.dirty = False
+            self.graph_drive_id = graph_drive_id
+            self.graph_item_id = graph_item_id
+
+            if source_url:
+                self._record_history(
+                    url=source_url,
+                    filename=filename,
+                    provider=provider,
+                    sheet_count=len(parsed),
+                )
+            return self.get_workbook_overview()
+
+    def _record_history(self, url: str, filename: str, provider: str, sheet_count: int) -> None:
+        items = self.get_recent_links()
+        items = [x for x in items if x.get("url") != url]
+        items.insert(
+            0,
+            {
+                "url": url,
+                "filename": filename,
+                "provider": provider,
+                "sheet_count": sheet_count,
+                "used_at": datetime.now().strftime("%Y-%m-%d %H:%M"),
+            },
+        )
+        items = items[:12]
+        try:
+            self.history_file.write_text(json.dumps(items, ensure_ascii=False, indent=2), encoding="utf-8")
+        except OSError:
+            pass
+
+    def get_recent_links(self) -> list[dict[str, Any]]:
+        if not self.history_file.exists():
+            return []
+        try:
+            data = json.loads(self.history_file.read_text(encoding="utf-8"))
+            return data if isinstance(data, list) else []
+        except (OSError, json.JSONDecodeError):
+            return []
+
+    def delete_recent_link(self, url: str) -> list[dict[str, Any]]:
+        items = [x for x in self.get_recent_links() if x.get("url") != url]
+        try:
+            self.history_file.write_text(json.dumps(items, ensure_ascii=False, indent=2), encoding="utf-8")
+        except OSError:
+            pass
+        return items
+
+    def get_workbook_overview(self) -> dict[str, Any]:
+        with self._lock:
+            sheet_summaries = [s.summary_meta() for s in self.sheets.values()]
+            total_rows = sum(s["row_count"] for s in sheet_summaries)
+            total_cells = sum(s["row_count"] * s["col_count"] for s in sheet_summaries)
+            return {
+                "loaded": bool(self.sheets),
+                "filename": self.filename,
+                "source_url": self.source_url,
+                "provider": self.provider,
+                "loaded_at": self.loaded_at,
+                "dirty": self.dirty,
+                "can_push_graph": bool(self.graph_drive_id and self.graph_item_id),
+                "sheet_count": len(sheet_summaries),
+                "total_rows": total_rows,
+                "total_cells": total_cells,
+                "sheets": sheet_summaries,
+            }
+
+    # --- Querying, Filtering, Sorting & Pagination ---
+
+    def _matches_filter(self, val: Any, op: str, target: Any) -> bool:
+        s_val = "" if val is None else str(val)
+        s_target = "" if target is None else str(target)
+
+        if op == "empty":
+            return s_val.strip() == ""
+        if op == "not_empty":
+            return s_val.strip() != ""
+        if op == "contains":
+            return s_target.lower() in s_val.lower()
+        if op == "not_contains":
+            return s_target.lower() not in s_val.lower()
+        if op == "equals":
+            n1, n2 = _to_number(val), _to_number(target)
+            if n1 is not None and n2 is not None:
+                return abs(n1 - n2) < 1e-9
+            return s_val.strip().lower() == s_target.strip().lower()
+        if op == "not_equals":
+            return not self._matches_filter(val, "equals", target)
+        if op in ("gt", "gte", "lt", "lte"):
+            n1, n2 = _to_number(val), _to_number(target)
+            if n1 is not None and n2 is not None:
+                if op == "gt":
+                    return n1 > n2
+                if op == "gte":
+                    return n1 >= n2
+                if op == "lt":
+                    return n1 < n2
+                if op == "lte":
+                    return n1 <= n2
+            # String/date lexical fallback
+            if op == "gt":
+                return s_val > s_target
+            if op == "gte":
+                return s_val >= s_target
+            if op == "lt":
+                return s_val < s_target
+            if op == "lte":
+                return s_val <= s_target
+        return True
+
+    def query_sheet(
+        self,
+        sheet_name: str,
+        search: str = "",
+        filters: Optional[list[dict[str, Any]]] = None,
+        sort_by: Optional[str] = None,
+        sort_dir: str = "asc",
+        page: int = 1,
+        page_size: int = 50,
+    ) -> dict[str, Any]:
+        with self._lock:
+            sheet = self._get_sheet(sheet_name)
+            rows = list(sheet.rows)
+
+            # Global search
+            q = (search or "").strip().lower()
+            if q:
+                rows = [
+                    r
+                    for r in rows
+                    if any(q in str(v).lower() for v in r["values"].values() if v not in ("", None))
+                ]
+
+            # Per-column filters
+            if filters:
+                for flt in filters:
+                    col = flt.get("column")
+                    op = flt.get("op", "contains")
+                    val = flt.get("value", "")
+                    if col in sheet.columns:
+                        rows = [r for r in rows if self._matches_filter(r["values"].get(col), op, val)]
+
+            # Sorting (numeric-aware)
+            if sort_by and sort_by in sheet.columns:
+                reverse = sort_dir.lower() == "desc"
+
+                def sort_key(r: dict[str, Any]) -> tuple[int, int, Any]:
+                    v = r["values"].get(sort_by)
+                    if v in ("", None):
+                        return (1, 0, "")
+                    num = _to_number(v)
+                    if num is not None:
+                        return (0, 0, num)
+                    return (0, 1, str(v).lower())
+
+                rows.sort(key=sort_key, reverse=reverse)
+
+            # Live filtered totals for numeric columns
+            col_types = sheet.infer_column_types()
+            filtered_totals: dict[str, dict[str, Any]] = {}
+            for col in sheet.columns:
+                if col_types.get(col) == "number":
+                    nums = [_to_number(r["values"].get(col)) for r in rows]
+                    valid = [n for n in nums if n is not None]
+                    if valid:
+                        filtered_totals[col] = {
+                            "sum": round(sum(valid), 4),
+                            "avg": round(sum(valid) / len(valid), 4),
+                            "min": round(min(valid), 4),
+                            "max": round(max(valid), 4),
+                            "count": len(valid),
+                        }
+
+            total_filtered = len(rows)
+            page = max(1, page)
+            page_size = max(1, min(page_size, 500))
+            total_pages = max(1, math.ceil(total_filtered / page_size))
+            if page > total_pages:
+                page = total_pages
+            start = (page - 1) * page_size
+            page_rows = rows[start : start + page_size]
+
+            return {
+                "sheet": sheet.summary_meta(),
+                "total_rows": len(sheet.rows),
+                "filtered_rows": total_filtered,
+                "page": page,
+                "page_size": page_size,
+                "total_pages": total_pages,
+                "rows": page_rows,
+                "filtered_totals": filtered_totals,
+            }
+
+    # --- Row CRUD ---
+
+    def add_row(self, sheet_name: str, values: dict[str, Any]) -> dict[str, Any]:
+        with self._lock:
+            sheet = self._get_sheet(sheet_name)
+            sheet.push_undo()
+            row_vals = {col: _coerce_input_value(values.get(col, "")) for col in sheet.columns}
+            new_row = {"_id": sheet.next_id, "values": row_vals}
+            sheet.next_id += 1
+            sheet.rows.append(new_row)
+            self.dirty = True
+            return new_row
+
+    def update_row(self, sheet_name: str, row_id: int, values: dict[str, Any]) -> dict[str, Any]:
+        with self._lock:
+            sheet = self._get_sheet(sheet_name)
+            target = next((r for r in sheet.rows if r["_id"] == row_id), None)
+            if target is None:
+                raise KeyError(f"Row {row_id} not found.")
+            sheet.push_undo()
+            for col in sheet.columns:
+                if col in values:
+                    target["values"][col] = _coerce_input_value(values[col])
+            self.dirty = True
+            return target
+
+    def patch_cell(self, sheet_name: str, row_id: int, column: str, value: Any) -> dict[str, Any]:
+        with self._lock:
+            sheet = self._get_sheet(sheet_name)
+            if column not in sheet.columns:
+                raise KeyError(f"Column '{column}' not found.")
+            target = next((r for r in sheet.rows if r["_id"] == row_id), None)
+            if target is None:
+                raise KeyError(f"Row {row_id} not found.")
+            sheet.push_undo()
+            target["values"][column] = _coerce_input_value(value)
+            self.dirty = True
+            return target
+
+    def duplicate_row(self, sheet_name: str, row_id: int) -> dict[str, Any]:
+        with self._lock:
+            sheet = self._get_sheet(sheet_name)
+            idx = next((i for i, r in enumerate(sheet.rows) if r["_id"] == row_id), None)
+            if idx is None:
+                raise KeyError(f"Row {row_id} not found.")
+            sheet.push_undo()
+            cloned = {"_id": sheet.next_id, "values": copy.deepcopy(sheet.rows[idx]["values"])}
+            sheet.next_id += 1
+            sheet.rows.insert(idx + 1, cloned)
+            self.dirty = True
+            return cloned
+
+    def delete_rows(self, sheet_name: str, row_ids: list[int]) -> int:
+        with self._lock:
+            sheet = self._get_sheet(sheet_name)
+            id_set = set(row_ids)
+            before = len(sheet.rows)
+            if not id_set:
+                return 0
+            sheet.push_undo()
+            sheet.rows = [r for r in sheet.rows if r["_id"] not in id_set]
+            deleted = before - len(sheet.rows)
+            if deleted:
+                self.dirty = True
+            return deleted
+
+    # --- Column Operations ---
+
+    def add_column(
+        self,
+        sheet_name: str,
+        name: str,
+        default_value: Any = "",
+        formula: Optional[str] = None,
+    ) -> dict[str, Any]:
+        with self._lock:
+            sheet = self._get_sheet(sheet_name)
+            col_name = name.strip()
+            if not col_name:
+                raise ValueError("Column name cannot be empty.")
+            if col_name in sheet.columns:
+                raise ValueError(f"Column '{col_name}' already exists.")
+
+            # Validate formula before mutating sheet
+            computed_vals: list[Any] = []
+            if formula and formula.strip():
+                for row in sheet.rows:
+                    computed_vals.append(evaluate_row_formula(formula, row["values"], sheet.columns))
+
+            sheet.push_undo()
+            sheet.columns.append(col_name)
+            if formula and formula.strip():
+                for row, val in zip(sheet.rows, computed_vals):
+                    row["values"][col_name] = val
+            else:
+                coerced = _coerce_input_value(default_value)
+                for row in sheet.rows:
+                    row["values"][col_name] = coerced
+            self.dirty = True
+            return sheet.summary_meta()
+
+    def rename_column(self, sheet_name: str, old_name: str, new_name: str) -> dict[str, Any]:
+        with self._lock:
+            sheet = self._get_sheet(sheet_name)
+            new_clean = new_name.strip()
+            if old_name not in sheet.columns:
+                raise KeyError(f"Column '{old_name}' not found.")
+            if not new_clean:
+                raise ValueError("New column name cannot be empty.")
+            if new_clean != old_name and new_clean in sheet.columns:
+                raise ValueError(f"Column '{new_clean}' already exists.")
+            if new_clean == old_name:
+                return sheet.summary_meta()
+
+            sheet.push_undo()
+            idx = sheet.columns.index(old_name)
+            sheet.columns[idx] = new_clean
+            for row in sheet.rows:
+                row["values"][new_clean] = row["values"].pop(old_name, "")
+            self.dirty = True
+            return sheet.summary_meta()
+
+    def delete_column(self, sheet_name: str, col_name: str) -> dict[str, Any]:
+        with self._lock:
+            sheet = self._get_sheet(sheet_name)
+            if col_name not in sheet.columns:
+                raise KeyError(f"Column '{col_name}' not found.")
+            if len(sheet.columns) <= 1:
+                raise ValueError("Cannot delete the last remaining column in a sheet.")
+            sheet.push_undo()
+            sheet.columns.remove(col_name)
+            for row in sheet.rows:
+                row["values"].pop(col_name, None)
+            self.dirty = True
+            return sheet.summary_meta()
+
+    # --- Sheet Management Operations ---
+
+    def create_sheet(self, name: str, columns: list[str]) -> dict[str, Any]:
+        with self._lock:
+            clean = name.strip()
+            if not clean:
+                raise ValueError("Sheet name cannot be empty.")
+            if clean in self.sheets:
+                raise ValueError(f"Sheet '{clean}' already exists.")
+            cols = [c.strip() for c in columns if c and c.strip()] or ["Column 1", "Column 2"]
+            # Deduplicate columns
+            unique_cols = _make_unique_headers(cols, len(cols))
+            self.sheets[clean] = SheetData(name=clean, columns=unique_cols, rows=[], next_id=1)
+            self.dirty = True
+            return self.get_workbook_overview()
+
+    def rename_sheet(self, old_name: str, new_name: str) -> dict[str, Any]:
+        with self._lock:
+            if old_name not in self.sheets:
+                raise KeyError(f"Sheet '{old_name}' not found.")
+            clean = new_name.strip()
+            if not clean:
+                raise ValueError("New sheet name cannot be empty.")
+            if clean != old_name and clean in self.sheets:
+                raise ValueError(f"Sheet '{clean}' already exists.")
+            if clean == old_name:
+                return self.get_workbook_overview()
+
+            new_dict: dict[str, SheetData] = {}
+            for k, v in self.sheets.items():
+                if k == old_name:
+                    v.name = clean
+                    new_dict[clean] = v
+                else:
+                    new_dict[k] = v
+            self.sheets = new_dict
+            self.dirty = True
+            return self.get_workbook_overview()
+
+    def duplicate_sheet(self, source_name: str, new_name: Optional[str] = None) -> dict[str, Any]:
+        with self._lock:
+            src = self._get_sheet(source_name)
+            candidate = (new_name or f"{source_name} (Copy)").strip()
+            base = candidate
+            idx = 2
+            while candidate in self.sheets:
+                candidate = f"{base} {idx}"
+                idx += 1
+            cloned = SheetData(
+                name=candidate,
+                columns=copy.deepcopy(src.columns),
+                rows=copy.deepcopy(src.rows),
+                next_id=src.next_id,
+            )
+            self.sheets[candidate] = cloned
+            self.dirty = True
+            return self.get_workbook_overview()
+
+    def delete_sheet(self, sheet_name: str) -> dict[str, Any]:
+        with self._lock:
+            if sheet_name not in self.sheets:
+                raise KeyError(f"Sheet '{sheet_name}' not found.")
+            if len(self.sheets) <= 1:
+                raise ValueError("Cannot delete the last remaining sheet.")
+            del self.sheets[sheet_name]
+            self.dirty = True
+            return self.get_workbook_overview()
+
+    # --- Data Cleaning & Bulk Operations ---
+
+    def find_replace(
+        self,
+        sheet_name: str,
+        find_text: str,
+        replace_text: str,
+        column: Optional[str] = None,
+        match_case: bool = False,
+    ) -> dict[str, Any]:
+        with self._lock:
+            sheet = self._get_sheet(sheet_name)
+            if not find_text:
+                raise ValueError("Find text cannot be empty.")
+            target_cols = [column] if (column and column in sheet.columns) else sheet.columns
+            flags = 0 if match_case else re.IGNORECASE
+            pattern = re.compile(re.escape(find_text), flags)
+
+            replaced_cells = 0
+            sheet.push_undo()
+            for row in sheet.rows:
+                for col in target_cols:
+                    val = row["values"].get(col)
+                    if val in ("", None):
+                        continue
+                    s = str(val)
+                    new_s, count = pattern.subn(replace_text, s)
+                    if count > 0:
+                        row["values"][col] = _coerce_input_value(new_s)
+                        replaced_cells += 1
+            if replaced_cells > 0:
+                self.dirty = True
+            else:
+                sheet.undo_stack.pop()
+            return {"replaced_cells": replaced_cells}
+
+    def remove_duplicates(self, sheet_name: str, subset_columns: Optional[list[str]] = None) -> dict[str, Any]:
+        with self._lock:
+            sheet = self._get_sheet(sheet_name)
+            cols = [c for c in (subset_columns or sheet.columns) if c in sheet.columns]
+            if not cols:
+                cols = sheet.columns
+            seen: set[tuple[str, ...]] = set()
+            unique_rows: list[dict[str, Any]] = []
+            for row in sheet.rows:
+                key = tuple(str(row["values"].get(c, "")).strip().lower() for c in cols)
+                if key not in seen:
+                    seen.add(key)
+                    unique_rows.append(row)
+            removed = len(sheet.rows) - len(unique_rows)
+            if removed > 0:
+                sheet.push_undo()
+                sheet.rows = unique_rows
+                self.dirty = True
+            return {"removed_rows": removed, "remaining_rows": len(sheet.rows)}
+
+    def trim_whitespace(self, sheet_name: str) -> dict[str, Any]:
+        with self._lock:
+            sheet = self._get_sheet(sheet_name)
+            changed = 0
+            sheet.push_undo()
+            for row in sheet.rows:
+                for col in sheet.columns:
+                    val = row["values"].get(col)
+                    if isinstance(val, str):
+                        cleaned = re.sub(r"\s+", " ", val).strip()
+                        if cleaned != val:
+                            row["values"][col] = cleaned
+                            changed += 1
+            if changed > 0:
+                self.dirty = True
+            else:
+                sheet.undo_stack.pop()
+            return {"cleaned_cells": changed}
+
+    def fill_empty(self, sheet_name: str, column: str, fill_value: Any) -> dict[str, Any]:
+        with self._lock:
+            sheet = self._get_sheet(sheet_name)
+            if column not in sheet.columns:
+                raise KeyError(f"Column '{column}' not found.")
+            coerced = _coerce_input_value(fill_value)
+            filled = 0
+            sheet.push_undo()
+            for row in sheet.rows:
+                if row["values"].get(column) in ("", None):
+                    row["values"][column] = coerced
+                    filled += 1
+            if filled > 0:
+                self.dirty = True
+            else:
+                sheet.undo_stack.pop()
+            return {"filled_cells": filled}
+
+    # --- Undo / Redo ---
+
+    def undo(self, sheet_name: str) -> dict[str, Any]:
+        with self._lock:
+            sheet = self._get_sheet(sheet_name)
+            ok = sheet.undo()
+            return {"undone": ok, "sheet": sheet.summary_meta()}
+
+    def redo(self, sheet_name: str) -> dict[str, Any]:
+        with self._lock:
+            sheet = self._get_sheet(sheet_name)
+            ok = sheet.redo()
+            return {"redone": ok, "sheet": sheet.summary_meta()}
+
+    # --- Analytics & Column Profiling ---
+
+    def get_sheet_analytics(self, sheet_name: str) -> dict[str, Any]:
+        with self._lock:
+            sheet = self._get_sheet(sheet_name)
+            col_types = sheet.infer_column_types()
+            total_rows = len(sheet.rows)
+            profiles: list[dict[str, Any]] = []
+            kpis: list[dict[str, Any]] = []
+
+            total_cells = total_rows * len(sheet.columns)
+            filled_cells = 0
+
+            for col in sheet.columns:
+                vals = [r["values"].get(col) for r in sheet.rows]
+                non_empty = [v for v in vals if v not in ("", None)]
+                filled_cells += len(non_empty)
+                empty_cnt = total_rows - len(non_empty)
+                completeness = round((len(non_empty) / total_rows) * 100, 1) if total_rows else 0.0
+
+                freq: dict[str, int] = {}
+                for v in non_empty:
+                    k = str(v)
+                    freq[k] = freq.get(k, 0) + 1
+                top_values = [
+                    {"value": k, "count": c}
+                    for k, c in sorted(freq.items(), key=lambda x: (-x[1], x[0]))[:5]
+                ]
+
+                ctype = col_types.get(col, "text")
+                profile: dict[str, Any] = {
+                    "column": col,
+                    "type": ctype,
+                    "non_empty": len(non_empty),
+                    "empty": empty_cnt,
+                    "completeness_pct": completeness,
+                    "unique_count": len(freq),
+                    "top_values": top_values,
+                    "sum": None,
+                    "avg": None,
+                    "min": None,
+                    "max": None,
+                    "median": None,
+                }
+
+                if ctype == "number":
+                    nums = [n for n in (_to_number(v) for v in non_empty) if n is not None]
+                    if nums:
+                        s_val = round(sum(nums), 4)
+                        avg_val = round(sum(nums) / len(nums), 4)
+                        min_val = round(min(nums), 4)
+                        max_val = round(max(nums), 4)
+                        med_val = round(statistics.median(nums), 4)
+                        profile.update(
+                            {
+                                "sum": s_val,
+                                "avg": avg_val,
+                                "min": min_val,
+                                "max": max_val,
+                                "median": med_val,
+                            }
+                        )
+                        kpis.append(
+                            {
+                                "column": col,
+                                "sum": s_val,
+                                "avg": avg_val,
+                                "min": min_val,
+                                "max": max_val,
+                                "count": len(nums),
+                            }
+                        )
+
+                profiles.append(profile)
+
+            completeness_overall = round((filled_cells / total_cells) * 100, 1) if total_cells else 100.0
+            return {
+                "sheet_name": sheet.name,
+                "row_count": total_rows,
+                "col_count": len(sheet.columns),
+                "completeness_pct": completeness_overall,
+                "kpis": kpis,
+                "profiles": profiles,
+            }
+
+    # --- Pivot / Group-By & Chart Data ---
+
+    def compute_pivot(
+        self,
+        sheet_name: str,
+        group_by: str,
+        value_col: Optional[str] = None,
+        agg: str = "count",
+        limit: int = 25,
+    ) -> dict[str, Any]:
+        with self._lock:
+            sheet = self._get_sheet(sheet_name)
+            if group_by not in sheet.columns:
+                raise KeyError(f"Group-by column '{group_by}' not found.")
+            agg_op = agg.lower()
+            if agg_op not in ("count", "sum", "avg", "min", "max"):
+                raise ValueError(f"Unsupported aggregation: {agg}")
+            if agg_op != "count" and (not value_col or value_col not in sheet.columns):
+                raise ValueError("Please select a numeric value column for this aggregation.")
+
+            buckets: dict[str, list[float]] = {}
+            counts: dict[str, int] = {}
+
+            for row in sheet.rows:
+                raw_key = row["values"].get(group_by)
+                key = str(raw_key).strip() if raw_key not in ("", None) else "(فارغ / Empty)"
+                counts[key] = counts.get(key, 0) + 1
+                if agg_op != "count" and value_col:
+                    num = _to_number(row["values"].get(value_col))
+                    if num is not None:
+                        buckets.setdefault(key, []).append(num)
+                    else:
+                        buckets.setdefault(key, [])
+
+            items: list[dict[str, Any]] = []
+            for key, cnt in counts.items():
+                if agg_op == "count":
+                    val = float(cnt)
+                else:
+                    nums = buckets.get(key, [])
+                    if not nums:
+                        val = 0.0
+                    elif agg_op == "sum":
+                        val = sum(nums)
+                    elif agg_op == "avg":
+                        val = sum(nums) / len(nums)
+                    elif agg_op == "min":
+                        val = min(nums)
+                    elif agg_op == "max":
+                        val = max(nums)
+                    else:
+                        val = 0.0
+                items.append(
+                    {
+                        "label": key,
+                        "value": round(val, 4),
+                        "row_count": cnt,
+                    }
+                )
+
+            items.sort(key=lambda x: (-x["value"], x["label"]))
+            if limit and limit > 0:
+                items = items[:limit]
+
+            grand_total = sum(x["value"] for x in items) if agg_op in ("count", "sum") else None
+            for it in items:
+                if grand_total and grand_total != 0:
+                    it["share_pct"] = round((it["value"] / grand_total) * 100, 1)
+                else:
+                    it["share_pct"] = None
+
+            return {
+                "sheet_name": sheet.name,
+                "group_by": group_by,
+                "value_col": value_col,
+                "agg": agg_op,
+                "total_groups": len(counts),
+                "grand_total": round(grand_total, 4) if grand_total is not None else None,
+                "items": items,
+            }
+
+    # --- Export Helpers ---
+
+    def _write_styled_sheet(self, wb: openpyxl.Workbook, sheet: SheetData, is_first: bool) -> None:
+        ws = wb.active if is_first else wb.create_sheet()
+        # Excel sheet title max 31 chars, no []:*?/\
+        safe_title = re.sub(r"[\[\]:\*\?/\\]", "_", sheet.name)[:31] or "Sheet"
+        ws.title = safe_title
+
+        # Detect RTL if Arabic is prominent in headers
+        if any(_has_arabic(c) for c in sheet.columns):
+            ws.views.sheetView[0].rightToLeft = True
+
+        header_fill = PatternFill(start_color="1E293B", end_color="1E293B", fill_type="solid")
+        header_font = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
+        zebra_fill = PatternFill(start_color="F8FAFC", end_color="F8FAFC", fill_type="solid")
+        thin_side = Side(style="thin", color="E2E8F0")
+        cell_border = Border(left=thin_side, right=thin_side, top=thin_side, bottom=thin_side)
+
+        # Write headers
+        for c_idx, col_name in enumerate(sheet.columns, start=1):
+            cell = ws.cell(row=1, column=c_idx, value=col_name)
+            cell.fill = header_fill
+            cell.font = header_font
+            cell.alignment = Alignment(horizontal="center", vertical="center")
+            cell.border = cell_border
+        ws.row_dimensions[1].height = 26
+
+        # Write rows
+        for r_idx, row in enumerate(sheet.rows, start=2):
+            for c_idx, col_name in enumerate(sheet.columns, start=1):
+                val = row["values"].get(col_name, "")
+                cell = ws.cell(row=r_idx, column=c_idx, value=val)
+                cell.border = cell_border
+                if r_idx % 2 == 1:
+                    cell.fill = zebra_fill
+
+        # Auto-fit column widths
+        for c_idx, col_name in enumerate(sheet.columns, start=1):
+            max_len = len(str(col_name))
+            for row in sheet.rows[:200]:
+                v = row["values"].get(col_name, "")
+                max_len = max(max_len, len(str(v)))
+            ws.column_dimensions[get_column_letter(c_idx)].width = min(max(max_len + 4, 12), 45)
+
+        ws.freeze_panes = "A2"
+        if sheet.columns:
+            last_col = get_column_letter(len(sheet.columns))
+            last_row = max(len(sheet.rows) + 1, 1)
+            ws.auto_filter.ref = f"A1:{last_col}{last_row}"
+
+    def export_sheet_xlsx(self, sheet_name: str) -> bytes:
+        with self._lock:
+            sheet = self._get_sheet(sheet_name)
+            wb = openpyxl.Workbook()
+            self._write_styled_sheet(wb, sheet, is_first=True)
+            buf = io.BytesIO()
+            wb.save(buf)
+            return buf.getvalue()
+
+    def export_workbook_xlsx(self) -> bytes:
+        with self._lock:
+            if not self.sheets:
+                raise ValueError("No workbook loaded.")
+            wb = openpyxl.Workbook()
+            for idx, sheet in enumerate(self.sheets.values()):
+                self._write_styled_sheet(wb, sheet, is_first=(idx == 0))
+            buf = io.BytesIO()
+            wb.save(buf)
+            return buf.getvalue()
+
+    def export_sheet_csv(self, sheet_name: str) -> bytes:
+        with self._lock:
+            sheet = self._get_sheet(sheet_name)
+            out = io.StringIO()
+            writer = csv.writer(out)
+            writer.writerow(sheet.columns)
+            for row in sheet.rows:
+                writer.writerow([row["values"].get(c, "") for c in sheet.columns])
+            # UTF-8 with BOM ensures Microsoft Excel on Windows & macOS displays Arabic cleanly
+            return out.getvalue().encode("utf-8-sig")
+
+    def export_sheet_json(self, sheet_name: str) -> bytes:
+        with self._lock:
+            sheet = self._get_sheet(sheet_name)
+            payload = [row["values"] for row in sheet.rows]
+            return json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")

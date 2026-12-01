@@ -1,0 +1,1497 @@
+/* SheetStudio Live Office.js Add-in Engine
+ * Reads & writes ALL worksheets LIVE inside Microsoft Excel (Mac, Windows & Excel Online).
+ * Falls back gracefully to a live interactive preview when opened in a standalone browser.
+ */
+
+(function () {
+  const COLORS = [
+    "#10b981", "#3b82f6", "#8b5cf6", "#f59e0b", "#ec4899",
+    "#06b6d4", "#f97316", "#6366f1", "#14b8a6", "#ef4444",
+  ];
+
+  const state = {
+    isExcelHost: false,
+    lang: localStorage.getItem("ep_lang") || "ar",
+    theme: localStorage.getItem("ep_theme") || "dark",
+    sheets: [], // [{ name, columns, columnTypes, numericColumns, recommendedGroup, recommendedValue, headerRowIdx, startColIdx, rows: [{ _id, _excelRow, values }] }]
+    activeView: "overview", // overview | sheet
+    activeSheetName: null,
+    activeTab: "data", // data | analytics | pivot | charts
+    sheetUi: {}, // per-sheet { search, filters, sortBy, sortDir, page, pageSize, selectedIds }
+    lastPivot: null,
+    activeChartInst: null,
+  };
+
+  const $ = (id) => document.getElementById(id);
+
+  function esc(str) {
+    return String(str ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function msg(ar, en) {
+    return state.lang === "ar" ? ar : en;
+  }
+
+  function showToast(text, type = "success", duration = 3500) {
+    const el = document.createElement("div");
+    el.className = `toast ${type}`;
+    el.textContent = text;
+    $("toastContainer").appendChild(el);
+    setTimeout(() => {
+      el.style.opacity = "0";
+      el.style.transition = "opacity 0.25s ease";
+      setTimeout(() => el.remove(), 260);
+    }, duration);
+  }
+
+  function setLoading(show, text = "") {
+    $("loadingOverlay").classList.toggle("hidden", !show);
+    if (text) $("loadingText").textContent = text;
+  }
+
+  function toNum(val) {
+    if (val === null || val === undefined || typeof val === "boolean" || val === "") return null;
+    if (typeof val === "number") return Number.isFinite(val) ? val : null;
+    const cleaned = String(val)
+      .replace(/[,٬$€£]/g, "")
+      .replace(/[٠-٩]/g, (d) => "٠١٢٣٤٥٦٧٨٩".indexOf(d))
+      .replace(/٫/g, ".")
+      .replace(/%$/, "")
+      .trim();
+    if (!cleaned) return null;
+    const n = Number(cleaned);
+    return Number.isFinite(n) ? n : null;
+  }
+
+  function coerceVal(val) {
+    if (val === null || val === undefined) return "";
+    if (typeof val === "number" || typeof val === "boolean") return val;
+    const s = String(val).trim();
+    if (!s) return "";
+    if (/^-?(0|[1-9]\d*)(\.\d+)?$/.test(s)) return Number(s);
+    return s;
+  }
+
+  function colIndexToLetter(idx0) {
+    let n = idx0 + 1;
+    let out = "";
+    while (n > 0) {
+      const rem = (n - 1) % 26;
+      out = String.fromCharCode(65 + rem) + out;
+      n = Math.floor((n - 1) / 26);
+    }
+    return out;
+  }
+
+  // --- Sheet Parsing & Type Inference ---
+
+  function parseGridToSheet(name, grid, baseRow0 = 0, baseCol0 = 0) {
+    const raw = (grid || []).map((r) => (Array.isArray(r) ? r : []));
+    while (raw.length && raw[raw.length - 1].every((c) => c === null || c === undefined || c === "")) {
+      raw.pop();
+    }
+    if (!raw.length) {
+      return {
+        name,
+        columns: ["Column 1"],
+        columnTypes: { "Column 1": "text" },
+        numericColumns: [],
+        recommendedGroup: "Column 1",
+        recommendedValue: null,
+        headerRowIdx: baseRow0,
+        startColIdx: baseCol0,
+        rows: [],
+      };
+    }
+
+    // Detect header row (skip empty rows or single-cell title banners)
+    const scanMax = Math.min(raw.length, 10);
+    let headerRel = 0;
+    let bestScore = -1e9;
+    for (let i = 0; i < scanMax; i++) {
+      const nonEmpty = raw[i].filter((c) => c !== null && c !== undefined && String(c).trim() !== "");
+      if (!nonEmpty.length) continue;
+      const strCnt = nonEmpty.filter((c) => typeof c === "string" && toNum(c) === null).length;
+      let score = nonEmpty.length * 2 + strCnt * 1.5 - i * 0.25;
+      if (nonEmpty.length === 1 && i + 1 < scanMax) {
+        const nextCnt = raw[i + 1].filter((c) => c !== null && c !== undefined && String(c).trim() !== "").length;
+        if (nextCnt > 1) score -= 5;
+      }
+      if (score > bestScore) {
+        bestScore = score;
+        headerRel = i;
+      }
+    }
+
+    const headerRow = raw[headerRel] || [];
+    const width = Math.max(headerRow.length, ...raw.slice(headerRel).map((r) => r.length), 1);
+
+    const seen = {};
+    const columns = [];
+    for (let c = 0; c < width; c++) {
+      let base = headerRow[c] !== null && headerRow[c] !== undefined && String(headerRow[c]).trim() !== ""
+        ? String(headerRow[c]).trim()
+        : `Column ${c + 1}`;
+      if (seen[base]) {
+        seen[base] += 1;
+        base = `${base} (${seen[base]})`;
+      } else {
+        seen[base] = 1;
+      }
+      columns.push(base);
+    }
+
+    const rows = [];
+    for (let r = headerRel + 1; r < raw.length; r++) {
+      const arr = raw[r];
+      if (arr.every((c) => c === null || c === undefined || String(c).trim() === "")) continue;
+      const values = {};
+      for (let c = 0; c < columns.length; c++) {
+        const v = arr[c];
+        values[columns[c]] = v === null || v === undefined ? "" : v;
+      }
+      rows.push({
+        _id: r,
+        _excelRow: baseRow0 + r, // 0-based Excel row index
+        values,
+      });
+    }
+
+    // Infer column types
+    const columnTypes = {};
+    const sample = rows.slice(0, 300);
+    for (const col of columns) {
+      const nonEmpty = sample.map((r) => r.values[col]).filter((v) => v !== "" && v !== null && v !== undefined);
+      if (!nonEmpty.length) {
+        columnTypes[col] = "text";
+        continue;
+      }
+      const numCnt = nonEmpty.filter((v) => toNum(v) !== null).length;
+      const dateCnt = nonEmpty.filter((v) => /^\d{4}-\d{2}-\d{2}/.test(String(v))).length;
+      if (numCnt / nonEmpty.length >= 0.8) columnTypes[col] = "number";
+      else if (dateCnt / nonEmpty.length >= 0.8) columnTypes[col] = "date";
+      else columnTypes[col] = "text";
+    }
+
+    const numericColumns = columns.filter((c) => columnTypes[c] === "number");
+    const textCols = columns.filter((c) => columnTypes[c] !== "number");
+    let recommendedGroup = textCols[0] || columns[0];
+    for (const col of textCols) {
+      const uniq = new Set(rows.map((r) => String(r.values[col] ?? "").trim()).filter(Boolean)).size;
+      if (uniq >= 2 && uniq <= Math.min(15, Math.max(2, rows.length - 1))) {
+        recommendedGroup = col;
+        break;
+      }
+    }
+    const recommendedValue = numericColumns.length ? numericColumns[numericColumns.length - 1] : null;
+
+    return {
+      name,
+      columns,
+      columnTypes,
+      numericColumns,
+      recommendedGroup,
+      recommendedValue,
+      headerRowIdx: baseRow0 + headerRel,
+      startColIdx: baseCol0,
+      rows,
+    };
+  }
+
+  // --- Live Excel (Office.js) Operations ---
+
+  async function syncFromExcel(keepCurrentSheet = true) {
+    setLoading(true, msg("جاري قراءة كل شيتات Excel...", "Reading all Excel sheets..."));
+    try {
+      if (!state.isExcelHost) {
+        await loadPreviewWorkbook();
+        return;
+      }
+
+      const parsedSheets = [];
+      let excelActiveName = null;
+
+      await Excel.run(async (context) => {
+        const sheets = context.workbook.worksheets;
+        const active = sheets.getActiveWorksheet();
+        sheets.load("items/name");
+        active.load("name");
+        await context.sync();
+
+        excelActiveName = active.name;
+
+        const ranges = sheets.items.map((ws) => {
+          const ur = ws.getUsedRangeOrNullObject(true);
+          ur.load(["isNullObject", "values", "rowIndex", "columnIndex"]);
+          return { ws, ur };
+        });
+        await context.sync();
+
+        for (const { ws, ur } of ranges) {
+          if (ur.isNullObject) {
+            parsedSheets.push(parseGridToSheet(ws.name, [], 0, 0));
+          } else {
+            parsedSheets.push(parseGridToSheet(ws.name, ur.values, ur.rowIndex, ur.columnIndex));
+          }
+        }
+      });
+
+      state.sheets = parsedSheets;
+      renderSheetStrip();
+
+      if (keepCurrentSheet && state.activeView === "sheet" && state.sheets.some((s) => s.name === state.activeSheetName)) {
+        openSheet(state.activeSheetName, state.activeTab, false);
+      } else if (excelActiveName && state.sheets.some((s) => s.name === excelActiveName)) {
+        openSheet(excelActiveName, "data", false);
+      } else {
+        openOverview();
+      }
+    } catch (err) {
+      showToast(err.message || String(err), "error", 5000);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function loadPreviewWorkbook() {
+    let loadedSheets = [];
+    if (window.BrowserWorkbookEngine && window.BrowserWorkbookEngine.DEMO_SHEETS) {
+      loadedSheets = window.BrowserWorkbookEngine.DEMO_SHEETS.map((d) =>
+        parseGridToSheet(d.name, [d.columns, ...d.rows], 0, 0)
+      );
+    } else {
+      const resp = await fetch("/api/workbook/load-demo", { method: "POST" });
+      const wb = await resp.json();
+      for (const meta of wb.sheets) {
+        const q = await fetch(`/api/sheet/${encodeURIComponent(meta.name)}/query`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ page: 1, page_size: 500 }),
+        });
+        const qdata = await q.json();
+        const grid = [meta.columns, ...qdata.rows.map((r) => meta.columns.map((c) => r.values[c]))];
+        loadedSheets.push(parseGridToSheet(meta.name, grid, 0, 0));
+      }
+    }
+    state.sheets = loadedSheets;
+    renderSheetStrip();
+    if (state.activeSheetName && state.sheets.some((s) => s.name === state.activeSheetName)) {
+      openSheet(state.activeSheetName, state.activeTab, false);
+    } else if (state.sheets.length) {
+      openSheet(state.sheets[0].name, "data", false);
+    } else {
+      openOverview();
+    }
+  }
+
+  async function activateExcelSheet(sheetName) {
+    if (!state.isExcelHost) return;
+    try {
+      await Excel.run(async (context) => {
+        context.workbook.worksheets.getItem(sheetName).activate();
+        await context.sync();
+      });
+    } catch {
+      // ignore
+    }
+  }
+
+  async function selectRowInExcel(sheet, row) {
+    if (!state.isExcelHost) {
+      showToast(msg(`السجل في الصف رقم ${row._excelRow + 1} (متاح التحديد المباشر داخل Excel)`, `Row #${row._excelRow + 1} (live jump works inside Excel)`));
+      return;
+    }
+    try {
+      await Excel.run(async (context) => {
+        const ws = context.workbook.worksheets.getItem(sheet.name);
+        ws.activate();
+        const rng = ws.getRangeByIndexes(row._excelRow, sheet.startColIdx, 1, sheet.columns.length);
+        rng.select();
+        await context.sync();
+      });
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  }
+
+  async function writeCellLive(sheet, row, colName, newVal) {
+    const coerced = coerceVal(newVal);
+    const colIdx = sheet.columns.indexOf(colName);
+    if (colIdx < 0) return;
+
+    if (state.isExcelHost) {
+      await Excel.run(async (context) => {
+        const ws = context.workbook.worksheets.getItem(sheet.name);
+        ws.getCell(row._excelRow, sheet.startColIdx + colIdx).values = [[coerced]];
+        await context.sync();
+      });
+    }
+    row.values[colName] = coerced;
+    showToast(msg("تم التعديل في Excel مباشرة ✓", "Updated live in Excel ✓"), "success", 2000);
+    renderActiveSheet();
+  }
+
+  async function updateRowLive(sheet, row, newValues) {
+    const rowArr = sheet.columns.map((c) => coerceVal(newValues[c]));
+    if (state.isExcelHost) {
+      await Excel.run(async (context) => {
+        const ws = context.workbook.worksheets.getItem(sheet.name);
+        const rng = ws.getRangeByIndexes(row._excelRow, sheet.startColIdx, 1, sheet.columns.length);
+        rng.values = [rowArr];
+        await context.sync();
+      });
+    }
+    sheet.columns.forEach((c, i) => (row.values[c] = rowArr[i]));
+    showToast(msg("تم تحديث السجل في Excel ✓", "Row updated in Excel ✓"));
+    renderActiveSheet();
+  }
+
+  async function appendRowLive(sheet, newValues) {
+    const rowArr = sheet.columns.map((c) => coerceVal(newValues[c]));
+    const nextExcelRow = sheet.rows.length
+      ? Math.max(...sheet.rows.map((r) => r._excelRow)) + 1
+      : sheet.headerRowIdx + 1;
+
+    if (state.isExcelHost) {
+      await Excel.run(async (context) => {
+        const ws = context.workbook.worksheets.getItem(sheet.name);
+        const rng = ws.getRangeByIndexes(nextExcelRow, sheet.startColIdx, 1, sheet.columns.length);
+        rng.values = [rowArr];
+        rng.select();
+        await context.sync();
+      });
+      await syncFromExcel(true);
+    } else {
+      const vals = {};
+      sheet.columns.forEach((c, i) => (vals[c] = rowArr[i]));
+      sheet.rows.push({ _id: Date.now(), _excelRow: nextExcelRow, values: vals });
+      renderSheetStrip();
+      renderActiveSheet();
+    }
+    showToast(msg("تمت إضافة السجل داخل Excel ✓", "Row added directly in Excel ✓"));
+  }
+
+  async function deleteRowsLive(sheet, rowsToDelete) {
+    if (!rowsToDelete.length) return;
+    // Delete bottom-up so Excel row indices don't shift
+    const sorted = [...rowsToDelete].sort((a, b) => b._excelRow - a._excelRow);
+
+    if (state.isExcelHost) {
+      await Excel.run(async (context) => {
+        const ws = context.workbook.worksheets.getItem(sheet.name);
+        for (const r of sorted) {
+          const rng = ws.getRangeByIndexes(r._excelRow, sheet.startColIdx, 1, sheet.columns.length);
+          rng.delete(Excel.DeleteShiftDirection.up);
+        }
+        await context.sync();
+      });
+      await syncFromExcel(true);
+    } else {
+      const idSet = new Set(rowsToDelete.map((r) => r._id));
+      sheet.rows = sheet.rows.filter((r) => !idSet.has(r._id));
+      renderSheetStrip();
+      renderActiveSheet();
+    }
+    showToast(msg(`تم حذف ${rowsToDelete.length} سجل من Excel ✓`, `Deleted ${rowsToDelete.length} row(s) ✓`));
+  }
+
+  async function addColumnLive(sheet, colName, defaultVal, formulaExpr) {
+    const newColIdx = sheet.startColIdx + sheet.columns.length;
+    const isFormula = Boolean(formulaExpr && formulaExpr.trim());
+
+    // Translate `[ColName]` into native Excel A1 cell references per row!
+    function toExcelFormula(excelRow0) {
+      let expr = formulaExpr.trim();
+      if (!expr.startsWith("=")) expr = "=" + expr;
+      return expr.replace(/\[([^\]]+)\]/g, (_, name) => {
+        const idx = sheet.columns.indexOf(name.trim());
+        if (idx < 0) return "0";
+        return `${colIndexToLetter(sheet.startColIdx + idx)}${excelRow0 + 1}`;
+      });
+    }
+
+    if (state.isExcelHost) {
+      await Excel.run(async (context) => {
+        const ws = context.workbook.worksheets.getItem(sheet.name);
+        // Header cell
+        const hdr = ws.getCell(sheet.headerRowIdx, newColIdx);
+        hdr.values = [[colName]];
+        hdr.format.font.bold = true;
+
+        for (const r of sheet.rows) {
+          const cell = ws.getCell(r._excelRow, newColIdx);
+          if (isFormula) {
+            cell.formulas = [[toExcelFormula(r._excelRow)]];
+          } else {
+            cell.values = [[coerceVal(defaultVal)]];
+          }
+        }
+        ws.getUsedRange().format.autofitColumns();
+        await context.sync();
+      });
+      await syncFromExcel(true);
+    } else {
+      sheet.columns.push(colName);
+      sheet.columnTypes[colName] = isFormula ? "number" : "text";
+      if (isFormula) sheet.numericColumns.push(colName);
+      sheet.rows.forEach((r) => {
+        r.values[colName] = isFormula ? toExcelFormula(r._excelRow) : coerceVal(defaultVal);
+      });
+      renderActiveSheet();
+    }
+    showToast(msg(`تمت إضافة العمود "${colName}" داخل Excel ✓`, `Added column "${colName}" ✓`));
+  }
+
+  async function createSheetLive(name, columns) {
+    const cols = columns.length ? columns : ["Column 1", "Column 2"];
+    if (state.isExcelHost) {
+      await Excel.run(async (context) => {
+        const ws = context.workbook.worksheets.add(name);
+        const rng = ws.getRangeByIndexes(0, 0, 1, cols.length);
+        rng.values = [cols];
+        rng.format.font.bold = true;
+        rng.format.fill.color = "#1E293B";
+        rng.format.font.color = "#FFFFFF";
+        ws.activate();
+        await context.sync();
+      });
+      await syncFromExcel(false);
+      openSheet(name, "data", false);
+    } else {
+      state.sheets.push(parseGridToSheet(name, [cols], 0, 0));
+      renderSheetStrip();
+      openSheet(name, "data", false);
+    }
+    showToast(msg(`تم إنشاء الشيت "${name}" في Excel ✓`, `Created sheet "${name}" ✓`));
+  }
+
+  async function renameSheetLive(oldName, newName) {
+    if (state.isExcelHost) {
+      await Excel.run(async (context) => {
+        context.workbook.worksheets.getItem(oldName).name = newName;
+        await context.sync();
+      });
+      await syncFromExcel(false);
+      openSheet(newName, state.activeTab, false);
+    } else {
+      const sh = getActiveSheet();
+      if (sh) sh.name = newName;
+      state.activeSheetName = newName;
+      renderSheetStrip();
+      renderActiveSheet();
+    }
+    showToast(msg("تمت إعادة تسمية الشيت ✓", "Sheet renamed ✓"));
+  }
+
+  async function duplicateSheetLive(sourceName) {
+    if (state.isExcelHost) {
+      let copiedName = null;
+      await Excel.run(async (context) => {
+        const ws = context.workbook.worksheets.getItem(sourceName);
+        const copy = ws.copy(Excel.WorksheetPositionType.after, ws);
+        copy.load("name");
+        copy.activate();
+        await context.sync();
+        copiedName = copy.name;
+      });
+      await syncFromExcel(false);
+      if (copiedName) openSheet(copiedName, "data", false);
+    } else {
+      const src = getActiveSheet();
+      const copyName = `${sourceName} (Copy)`;
+      const grid = [src.columns, ...src.rows.map((r) => src.columns.map((c) => r.values[c]))];
+      state.sheets.push(parseGridToSheet(copyName, grid, 0, 0));
+      renderSheetStrip();
+      openSheet(copyName, "data", false);
+    }
+    showToast(msg("تم نسخ الشيت في Excel ✓", "Sheet duplicated ✓"));
+  }
+
+  async function deleteSheetLive(sheetName) {
+    if (state.sheets.length <= 1) {
+      showToast(msg("لا يمكن حذف آخر شيت في الملف", "Cannot delete the last sheet"), "warn");
+      return;
+    }
+    if (state.isExcelHost) {
+      await Excel.run(async (context) => {
+        context.workbook.worksheets.getItem(sheetName).delete();
+        await context.sync();
+      });
+      await syncFromExcel(false);
+    } else {
+      state.sheets = state.sheets.filter((s) => s.name !== sheetName);
+      renderSheetStrip();
+      openOverview();
+    }
+    showToast(msg("تم حذف الشيت ✓", "Sheet deleted ✓"));
+  }
+
+  // --- Write Analytics / Pivot / Native Chart straight into Excel! ---
+
+  async function writeReportSheetToExcel(baseTitle, headers, dataMatrix, includeChartType = null) {
+    const safeTitle = `${baseTitle}`.replace(/[\[\]:*?/\\]/g, "_").slice(0, 26);
+    const uniqueName = `${safeTitle}_${Math.floor(Math.random() * 90 + 10)}`;
+
+    if (!state.isExcelHost) {
+      showToast(msg("هذه الميزة تنشئ شيتاً ورسماً بيانياً حقيقياً داخل برنامج Microsoft Excel عند تشغيل الإضافة.", "This writes a formatted report & native chart inside Microsoft Excel."), "warn", 5000);
+      return;
+    }
+
+    setLoading(true, msg("جاري الكتابة داخل Excel...", "Writing to Excel..."));
+    try {
+      await Excel.run(async (context) => {
+        const ws = context.workbook.worksheets.add(uniqueName);
+        const allRows = [headers, ...dataMatrix];
+        const rng = ws.getRangeByIndexes(0, 0, allRows.length, headers.length);
+        rng.values = allRows;
+
+        const hdrRng = ws.getRangeByIndexes(0, 0, 1, headers.length);
+        hdrRng.format.font.bold = true;
+        hdrRng.format.fill.color = "#10B981";
+        hdrRng.format.font.color = "#FFFFFF";
+        rng.format.autofitColumns();
+
+        if (includeChartType && dataMatrix.length > 0) {
+          const chartMap = {
+            bar: Excel.ChartType.columnClustered,
+            hbar: Excel.ChartType.barClustered,
+            line: Excel.ChartType.lineMarkers,
+            donut: Excel.ChartType.doughnut,
+          };
+          const chartRange = ws.getRangeByIndexes(0, 0, allRows.length, 2);
+          const chart = ws.charts.add(chartMap[includeChartType] || Excel.ChartType.columnClustered, chartRange, Excel.ChartSeriesBy.auto);
+          chart.title.text = baseTitle;
+          chart.left = 340;
+          chart.top = 12;
+          chart.width = 460;
+          chart.height = 300;
+        }
+
+        ws.activate();
+        await context.sync();
+      });
+      await syncFromExcel(true);
+      showToast(msg(`تم إنشاء الشيت "${uniqueName}" بنجاح داخل Excel ✓`, `Created "${uniqueName}" inside Excel ✓`));
+    } catch (err) {
+      showToast(err.message || String(err), "error");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  // --- Sheet UI State Helpers ---
+
+  function getActiveSheet() {
+    return state.sheets.find((s) => s.name === state.activeSheetName) || null;
+  }
+
+  function getUi(sheetName) {
+    if (!state.sheetUi[sheetName]) {
+      state.sheetUi[sheetName] = {
+        search: "",
+        filters: [],
+        sortBy: null,
+        sortDir: "asc",
+        page: 1,
+        pageSize: 30,
+        selectedIds: new Set(),
+      };
+    }
+    return state.sheetUi[sheetName];
+  }
+
+  function computeFilteredRows(sheet, ui) {
+    let rows = [...sheet.rows];
+    const q = (ui.search || "").trim().toLowerCase();
+    if (q) {
+      rows = rows.filter((r) =>
+        sheet.columns.some((c) => String(r.values[c] ?? "").toLowerCase().includes(q))
+      );
+    }
+    for (const f of ui.filters) {
+      rows = rows.filter((r) => {
+        const v = r.values[f.column];
+        const sVal = String(v ?? "");
+        const sTarget = String(f.value ?? "");
+        if (f.op === "empty") return sVal.trim() === "";
+        if (f.op === "not_empty") return sVal.trim() !== "";
+        if (f.op === "contains") return sVal.toLowerCase().includes(sTarget.toLowerCase());
+        if (f.op === "equals") {
+          const n1 = toNum(v), n2 = toNum(f.value);
+          return n1 !== null && n2 !== null ? Math.abs(n1 - n2) < 1e-9 : sVal.toLowerCase() === sTarget.toLowerCase();
+        }
+        if (["gt", "gte", "lt", "lte"].includes(f.op)) {
+          const n1 = toNum(v), n2 = toNum(f.value);
+          if (n1 !== null && n2 !== null) {
+            if (f.op === "gt") return n1 > n2;
+            if (f.op === "gte") return n1 >= n2;
+            if (f.op === "lt") return n1 < n2;
+            if (f.op === "lte") return n1 <= n2;
+          }
+        }
+        return true;
+      });
+    }
+    if (ui.sortBy) {
+      const mul = ui.sortDir === "desc" ? -1 : 1;
+      rows.sort((a, b) => {
+        const av = a.values[ui.sortBy];
+        const bv = b.values[ui.sortBy];
+        const an = toNum(av), bn = toNum(bv);
+        if (an !== null && bn !== null) return (an - bn) * mul;
+        return String(av ?? "").localeCompare(String(bv ?? "")) * mul;
+      });
+    }
+    return rows;
+  }
+
+  function computePivotData(sheet, groupCol, agg, valCol) {
+    const groups = new Map();
+    for (const r of sheet.rows) {
+      const raw = r.values[groupCol];
+      const key = raw !== null && raw !== undefined && String(raw).trim() !== "" ? String(raw).trim() : "(فارغ)";
+      if (!groups.has(key)) groups.set(key, { count: 0, nums: [] });
+      const g = groups.get(key);
+      g.count += 1;
+      if (agg !== "count" && valCol) {
+        const n = toNum(r.values[valCol]);
+        if (n !== null) g.nums.push(n);
+      }
+    }
+    const items = [];
+    for (const [label, g] of groups.entries()) {
+      let value = g.count;
+      if (agg !== "count") {
+        if (!g.nums.length) value = 0;
+        else if (agg === "sum") value = g.nums.reduce((a, b) => a + b, 0);
+        else if (agg === "avg") value = g.nums.reduce((a, b) => a + b, 0) / g.nums.length;
+        else if (agg === "max") value = Math.max(...g.nums);
+        else if (agg === "min") value = Math.min(...g.nums);
+      }
+      items.push({ label, row_count: g.count, value: Number(value.toFixed(4)) });
+    }
+    items.sort((a, b) => b.value - a.value);
+    const top = items.slice(0, 18);
+    const grand = agg === "sum" || agg === "count" ? top.reduce((s, x) => s + x.value, 0) : null;
+    top.forEach((it) => {
+      it.share_pct = grand ? Number(((it.value / grand) * 100).toFixed(1)) : null;
+    });
+    return top;
+  }
+
+  // --- Rendering ---
+
+  function renderSheetStrip() {
+    const strip = $("addinSheetStrip");
+    strip.innerHTML = "";
+
+    const ovBtn = document.createElement("button");
+    ovBtn.className = `sheet-pill ${state.activeView === "overview" ? "active" : ""}`;
+    ovBtn.innerHTML = `<span>⊞ ${msg("الكل", "All")}</span><span class="pill-cnt">${state.sheets.length}</span>`;
+    ovBtn.addEventListener("click", openOverview);
+    strip.appendChild(ovBtn);
+
+    state.sheets.forEach((s, idx) => {
+      const color = COLORS[idx % COLORS.length];
+      const btn = document.createElement("button");
+      btn.className = `sheet-pill ${state.activeView === "sheet" && state.activeSheetName === s.name ? "active" : ""}`;
+      btn.innerHTML = `<span class="sheet-dot" style="background:${color};width:7px;height:7px;"></span><span>${esc(s.name)}</span><span class="pill-cnt">${s.rows.length}</span>`;
+      btn.addEventListener("click", () => openSheet(s.name, state.activeTab, true));
+      strip.appendChild(btn);
+    });
+
+    const addBtn = document.createElement("button");
+    addBtn.className = "sheet-pill";
+    addBtn.textContent = "+";
+    addBtn.title = msg("إضافة شيت جديد", "New Sheet");
+    addBtn.addEventListener("click", openCreateSheetModal);
+    strip.appendChild(addBtn);
+  }
+
+  function openOverview() {
+    state.activeView = "overview";
+    $("addinTabsNav").classList.add("hidden");
+    $("addinSheetSection").classList.add("hidden");
+    $("addinOverviewSection").classList.remove("hidden");
+    renderSheetStrip();
+
+    const totalRows = state.sheets.reduce((s, x) => s + x.rows.length, 0);
+    const totalCols = state.sheets.reduce((s, x) => s + x.columns.length, 0);
+
+    $("addinOverviewKpis").innerHTML = `
+      <div class="kpi-card"><span class="kpi-label">${msg("عدد الشيتات", "Sheets")}</span><span class="kpi-value">${state.sheets.length}</span></div>
+      <div class="kpi-card"><span class="kpi-label">${msg("إجمالي السجلات", "Total Rows")}</span><span class="kpi-value">${totalRows.toLocaleString()}</span></div>
+      <div class="kpi-card"><span class="kpi-label">${msg("إجمالي الأعمدة", "Columns")}</span><span class="kpi-value">${totalCols}</span></div>
+    `;
+
+    const cards = $("addinOverviewCards");
+    cards.innerHTML = "";
+    state.sheets.forEach((s, idx) => {
+      const color = COLORS[idx % COLORS.length];
+      const div = document.createElement("div");
+      div.className = "sheet-overview-card";
+      div.style.padding = "10px 12px";
+      div.innerHTML = `
+        <div class="sheet-card-top">
+          <div class="sheet-card-name" style="font-size:13.5px;">
+            <span class="sheet-dot" style="background:${color}"></span>
+            <span>${esc(s.name)}</span>
+          </div>
+          <span class="count-pill">${s.rows.length} ${msg("سجل", "rows")}</span>
+        </div>
+        <div class="sheet-card-cols">${s.columns.slice(0, 4).map((c) => `<span class="col-chip">${esc(c)}</span>`).join("")}</div>
+      `;
+      div.addEventListener("click", () => openSheet(s.name, "data", true));
+      cards.appendChild(div);
+    });
+
+    setTimeout(() => {
+      window.ExcelCharts.render($("addinOverviewChart"), {
+        type: "bar",
+        items: state.sheets.map((s) => ({ label: s.name, value: s.rows.length })),
+      });
+    }, 30);
+  }
+
+  function openSheet(sheetName, tab = "data", syncActivate = false) {
+    state.activeView = "sheet";
+    state.activeSheetName = sheetName;
+    state.activeTab = tab;
+
+    $("addinOverviewSection").classList.add("hidden");
+    $("addinTabsNav").classList.remove("hidden");
+    $("addinSheetSection").classList.remove("hidden");
+
+    if (syncActivate) activateExcelSheet(sheetName);
+    renderSheetStrip();
+    switchTab(tab);
+  }
+
+  function switchTab(tab) {
+    state.activeTab = tab;
+    document.querySelectorAll(".addin-tab-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
+    $("addinTabData").classList.toggle("hidden", tab !== "data");
+    $("addinTabAnalytics").classList.toggle("hidden", tab !== "analytics");
+    $("addinTabPivot").classList.toggle("hidden", tab !== "pivot");
+    $("addinTabCharts").classList.toggle("hidden", tab !== "charts");
+    renderActiveSheet();
+  }
+
+  function renderActiveSheet() {
+    const sheet = getActiveSheet();
+    if (!sheet) return;
+    $("addinActiveSheetTitle").textContent = sheet.name;
+    $("addinSheetDims").textContent = `${sheet.rows.length} × ${sheet.columns.length}`;
+
+    if (state.activeTab === "data") renderDataTab(sheet);
+    else if (state.activeTab === "analytics") renderAnalyticsTab(sheet);
+    else if (state.activeTab === "pivot") renderPivotTab(sheet);
+    else if (state.activeTab === "charts") renderChartsTab(sheet);
+  }
+
+  function renderDataTab(sheet) {
+    const ui = getUi(sheet.name);
+    $("addinSearchInput").value = ui.search;
+
+    // Filter chips
+    const fBar = $("addinActiveFilters");
+    const fBadge = $("addinFilterBadge");
+    if (ui.filters.length) {
+      fBadge.classList.remove("hidden");
+      fBadge.textContent = String(ui.filters.length);
+      fBar.classList.remove("hidden");
+      fBar.innerHTML = "";
+      ui.filters.forEach((f, i) => {
+        const chip = document.createElement("span");
+        chip.className = "filter-chip";
+        chip.innerHTML = `<span>${esc(f.column)} ${esc(f.op)} ${esc(f.value)}</span><button type="button">×</button>`;
+        chip.querySelector("button").addEventListener("click", () => {
+          ui.filters.splice(i, 1);
+          ui.page = 1;
+          renderDataTab(sheet);
+        });
+        fBar.appendChild(chip);
+      });
+    } else {
+      fBadge.classList.add("hidden");
+      fBar.classList.add("hidden");
+    }
+
+    const filtered = computeFilteredRows(sheet, ui);
+    const totalPages = Math.max(1, Math.ceil(filtered.length / ui.pageSize));
+    if (ui.page > totalPages) ui.page = totalPages;
+    const start = (ui.page - 1) * ui.pageSize;
+    const pageRows = filtered.slice(start, start + ui.pageSize);
+
+    // Header
+    const thead = $("addinThead");
+    const allChecked = pageRows.length > 0 && pageRows.every((r) => ui.selectedIds.has(r._id));
+    thead.innerHTML = `
+      <tr>
+        <th style="width:28px;text-align:center;"><input type="checkbox" id="addinSelAll" ${allChecked ? "checked" : ""} /></th>
+        ${sheet.columns
+          .map((c) => {
+            const arrow = ui.sortBy === c ? (ui.sortDir === "asc" ? " ▲" : " ▼") : "";
+            return `<th class="sortable" data-col="${esc(c)}">${esc(c)}${arrow}</th>`;
+          })
+          .join("")}
+        <th style="width:86px;text-align:center;">${msg("عمليات", "Act")}</th>
+      </tr>
+    `;
+
+    thead.querySelectorAll("th.sortable").forEach((th) => {
+      th.addEventListener("click", () => {
+        const col = th.dataset.col;
+        if (ui.sortBy === col) ui.sortDir = ui.sortDir === "asc" ? "desc" : "asc";
+        else {
+          ui.sortBy = col;
+          ui.sortDir = "asc";
+        }
+        renderDataTab(sheet);
+      });
+    });
+
+    const selAll = $("addinSelAll");
+    if (selAll) {
+      selAll.addEventListener("change", () => {
+        pageRows.forEach((r) => (selAll.checked ? ui.selectedIds.add(r._id) : ui.selectedIds.delete(r._id)));
+        renderDataTab(sheet);
+      });
+    }
+
+    // Body
+    const tbody = $("addinTbody");
+    tbody.innerHTML = "";
+    if (!pageRows.length) {
+      tbody.innerHTML = `<tr><td colspan="${sheet.columns.length + 2}" style="text-align:center;padding:24px;color:var(--text-muted);">${msg("لا توجد بيانات مطابقة", "No matching rows")}</td></tr>`;
+    } else {
+      pageRows.forEach((row) => {
+        const tr = document.createElement("tr");
+        let html = `<td style="text-align:center;"><input type="checkbox" class="r-chk" ${ui.selectedIds.has(row._id) ? "checked" : ""} /></td>`;
+        sheet.columns.forEach((c) => {
+          const val = row.values[c];
+          const isNum = sheet.columnTypes[c] === "number" && toNum(val) !== null;
+          const display = isNum ? Number(toNum(val)).toLocaleString() : String(val ?? "");
+          html += `<td class="editable-cell ${isNum ? "num-cell" : ""}" data-col="${esc(c)}" title="${esc(String(val ?? ""))}">${esc(display)}</td>`;
+        });
+        html += `
+          <td style="text-align:center;">
+            <div class="row-actions">
+              <button class="icon-btn-sm excel-row-jump" title="${msg("تحديد في Excel", "Select in Excel")}">↗</button>
+              <button class="icon-btn-sm edit-btn" title="${msg("تعديل", "Edit")}">✎</button>
+              <button class="icon-btn-sm danger del-btn" title="${msg("حذف", "Delete")}">×</button>
+            </div>
+          </td>
+        `;
+        tr.innerHTML = html;
+
+        tr.querySelector(".r-chk").addEventListener("change", (e) => {
+          if (e.target.checked) ui.selectedIds.add(row._id);
+          else ui.selectedIds.delete(row._id);
+          updateSelectionButton(ui);
+        });
+        tr.querySelector(".excel-row-jump").addEventListener("click", () => selectRowInExcel(sheet, row));
+        tr.querySelector(".edit-btn").addEventListener("click", () => openRowModal(sheet, row));
+        tr.querySelector(".del-btn").addEventListener("click", () => deleteRowsLive(sheet, [row]));
+
+        tr.querySelectorAll(".editable-cell").forEach((td) => {
+          td.addEventListener("dblclick", () => {
+            if (td.classList.contains("editing")) return;
+            const col = td.dataset.col;
+            const oldVal = row.values[col] ?? "";
+            td.classList.add("editing");
+            td.innerHTML = `<input class="inline-edit-input" value="${esc(oldVal)}" />`;
+            const inp = td.querySelector("input");
+            inp.focus();
+            inp.select();
+            let done = false;
+            const commit = () => {
+              if (done) return;
+              done = true;
+              if (String(inp.value) !== String(oldVal)) writeCellLive(sheet, row, col, inp.value);
+              else renderDataTab(sheet);
+            };
+            inp.addEventListener("keydown", (e) => {
+              if (e.key === "Enter") commit();
+              if (e.key === "Escape") { done = true; renderDataTab(sheet); }
+            });
+            inp.addEventListener("blur", commit);
+          });
+        });
+        tbody.appendChild(tr);
+      });
+    }
+
+    // Clean Summary Strip (never overlaps scrolled rows in narrow Excel Taskpane)
+    const sumBar = $("addinSummaryBar");
+    if (sumBar) {
+      if (sheet.numericColumns.length && filtered.length) {
+        const chips = sheet.numericColumns
+          .map((c) => {
+            const nums = filtered.map((r) => toNum(r.values[c])).filter((n) => n !== null);
+            if (!nums.length) return "";
+            const s = nums.reduce((a, b) => a + b, 0);
+            const avg = s / nums.length;
+            return `<span class="addin-sum-chip"><strong>${esc(c)}:</strong> ${window.ExcelCharts.fmtNum(s)} <span class="muted-text">(${msg("معدل", "avg")} ${window.ExcelCharts.fmtNum(avg)})</span></span>`;
+          })
+          .filter(Boolean)
+          .join("");
+        sumBar.innerHTML = `<span>Σ</span>${chips}`;
+        sumBar.classList.toggle("hidden", !chips);
+      } else {
+        sumBar.classList.add("hidden");
+      }
+    }
+
+    $("addinTableInfo").textContent = `${filtered.length} / ${sheet.rows.length}`;
+    $("addinPageInd").textContent = `${ui.page}/${totalPages}`;
+    $("addinPrevBtn").disabled = ui.page <= 1;
+    $("addinNextBtn").disabled = ui.page >= totalPages;
+    updateSelectionButton(ui);
+  }
+
+  function updateSelectionButton(ui) {
+    const btn = $("addinDeleteSelBtn");
+    const cnt = ui.selectedIds.size;
+    btn.classList.toggle("hidden", cnt === 0);
+    $("addinSelCount").textContent = String(cnt);
+  }
+
+  function renderAnalyticsTab(sheet) {
+    const total = sheet.rows.length;
+    const profiles = sheet.columns.map((col) => {
+      const nonEmpty = sheet.rows.map((r) => r.values[col]).filter((v) => v !== "" && v !== null && v !== undefined);
+      const pct = total ? Math.round((nonEmpty.length / total) * 100) : 0;
+      const uniq = new Set(nonEmpty.map((v) => String(v))).size;
+      const nums = sheet.columnTypes[col] === "number" ? nonEmpty.map(toNum).filter((n) => n !== null) : [];
+      const sum = nums.length ? nums.reduce((a, b) => a + b, 0) : null;
+      const avg = nums.length ? sum / nums.length : null;
+      return { col, type: sheet.columnTypes[col], pct, uniq, sum, avg };
+    });
+
+    const numProfiles = profiles.filter((p) => p.sum !== null);
+    $("addinAnalyticsKpis").innerHTML = [
+      `<div class="kpi-card"><span class="kpi-label">${msg("السجلات", "Rows")}</span><span class="kpi-value">${total.toLocaleString()}</span></div>`,
+      ...numProfiles.slice(0, 5).map(
+        (p) => `<div class="kpi-card"><span class="kpi-label">${esc(p.col)}</span><span class="kpi-value">${window.ExcelCharts.fmtNum(p.sum)}</span><span class="kpi-sub">avg: ${window.ExcelCharts.fmtNum(p.avg)}</span></div>`
+      ),
+    ].join("");
+
+    $("addinAnalyticsBody").innerHTML = profiles
+      .map(
+        (p) => `
+        <tr>
+          <td><strong>${esc(p.col)}</strong></td>
+          <td><span class="type-tag">${p.type}</span></td>
+          <td>${p.pct}%</td>
+          <td class="num-cell">${p.sum !== null ? window.ExcelCharts.fmtNum(p.sum) : "—"}</td>
+          <td class="num-cell">${p.avg !== null ? window.ExcelCharts.fmtNum(p.avg) : "—"}</td>
+          <td class="num-cell">${p.uniq}</td>
+        </tr>`
+      )
+      .join("");
+  }
+
+  function renderPivotTab(sheet) {
+    const gSel = $("addinPivotGroup");
+    const vSel = $("addinPivotVal");
+    const aSel = $("addinPivotAgg");
+
+    if (gSel.dataset.sheet !== sheet.name) {
+      gSel.dataset.sheet = sheet.name;
+      gSel.innerHTML = sheet.columns.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join("");
+      if (sheet.recommendedGroup) gSel.value = sheet.recommendedGroup;
+
+      vSel.innerHTML = (sheet.numericColumns.length ? sheet.numericColumns : sheet.columns)
+        .map((c) => `<option value="${esc(c)}">${esc(c)}</option>`)
+        .join("");
+      if (sheet.recommendedValue) vSel.value = sheet.recommendedValue;
+      if (!sheet.numericColumns.length) aSel.value = "count";
+    }
+    vSel.disabled = aSel.value === "count";
+
+    const items = computePivotData(sheet, gSel.value, aSel.value, vSel.value);
+    state.lastPivot = { groupCol: gSel.value, agg: aSel.value, valCol: vSel.value, items };
+
+    $("addinPivotBody").innerHTML = items
+      .map(
+        (it) => `
+        <tr>
+          <td><strong>${esc(it.label)}</strong></td>
+          <td class="num-cell">${it.row_count}</td>
+          <td class="num-cell">${window.ExcelCharts.fmtNum(it.value)}</td>
+          <td class="num-cell">${it.share_pct != null ? `${it.share_pct}%` : "—"}</td>
+        </tr>`
+      )
+      .join("");
+
+    setTimeout(() => {
+      window.ExcelCharts.render($("addinPivotChart"), { type: "hbar", items });
+    }, 20);
+  }
+
+  function renderChartsTab(sheet) {
+    const xSel = $("addinChartX");
+    const ySel = $("addinChartY");
+    const aSel = $("addinChartAgg");
+
+    if (xSel.dataset.sheet !== sheet.name) {
+      xSel.dataset.sheet = sheet.name;
+      xSel.innerHTML = sheet.columns.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join("");
+      if (sheet.recommendedGroup) xSel.value = sheet.recommendedGroup;
+
+      ySel.innerHTML = (sheet.numericColumns.length ? sheet.numericColumns : sheet.columns)
+        .map((c) => `<option value="${esc(c)}">${esc(c)}</option>`)
+        .join("");
+      if (sheet.recommendedValue) ySel.value = sheet.recommendedValue;
+      if (!sheet.numericColumns.length) aSel.value = "count";
+    }
+    ySel.disabled = aSel.value === "count";
+
+    const items = computePivotData(sheet, xSel.value, aSel.value, ySel.value);
+    setTimeout(() => {
+      state.activeChartInst = window.ExcelCharts.render($("addinChartCanvasBox"), {
+        type: $("addinChartType").value,
+        items,
+      });
+    }, 20);
+  }
+
+  // --- Modals ---
+
+  function openModal({ title, bodyHtml, buttons = [], onMount = null }) {
+    $("modalTitle").textContent = title;
+    $("modalBody").innerHTML = bodyHtml;
+    const footer = $("modalFooter");
+    footer.innerHTML = "";
+    buttons.forEach((b) => {
+      const el = document.createElement("button");
+      el.className = `btn ${b.variant || "btn-ghost"} btn-sm`;
+      el.textContent = b.label;
+      el.type = "button";
+      el.addEventListener("click", () => b.onClick(closeModal));
+      footer.appendChild(el);
+    });
+    $("modalBackdrop").classList.remove("hidden");
+    if (onMount) onMount($("modalBody"), closeModal);
+  }
+
+  function closeModal() {
+    $("modalBackdrop").classList.add("hidden");
+  }
+
+  function openRowModal(sheet, existing = null) {
+    const isEdit = Boolean(existing);
+    const fields = sheet.columns
+      .map(
+        (c, i) => `
+        <div class="form-group">
+          <label for="rf_${i}">${esc(c)}</label>
+          <input id="rf_${i}" data-col="${esc(c)}" class="input" value="${esc(isEdit ? existing.values[c] ?? "" : "")}" />
+        </div>`
+      )
+      .join("");
+
+    openModal({
+      title: isEdit ? msg("تعديل السجل في Excel", "Edit Excel Row") : msg("إضافة سجل جديد في Excel", "Add Row to Excel"),
+      bodyHtml: `<div style="display:flex;flex-direction:column;gap:10px;">${fields}</div>`,
+      buttons: [
+        { label: msg("إلغاء", "Cancel"), onClick: (c) => c() },
+        {
+          label: msg("حفظ في Excel", "Save to Excel"),
+          variant: "btn-primary",
+          onClick: async (close) => {
+            const values = {};
+            $("modalBody").querySelectorAll("input[data-col]").forEach((inp) => (values[inp.dataset.col] = inp.value));
+            close();
+            if (isEdit) await updateRowLive(sheet, existing, values);
+            else await appendRowLive(sheet, values);
+          },
+        },
+      ],
+    });
+  }
+
+  function openAddColModal(sheet) {
+    const chips = sheet.columns
+      .map((c) => `<button type="button" class="col-chip fc-chip" data-col="${esc(c)}" style="cursor:pointer;">[${esc(c)}]</button>`)
+      .join("");
+    openModal({
+      title: msg("إضافة عمود أو معادلة Excel حقيقية", "Add Column or Native Excel Formula"),
+      bodyHtml: `
+        <div class="form-group">
+          <label>${msg("اسم العمود", "Column Name")}</label>
+          <input id="acName" class="input" placeholder="${msg("مثال: الصافي", "e.g. Net Total")}" />
+        </div>
+        <div class="form-group">
+          <label>${msg("قيمة افتراضية (اختياري)", "Default Value (optional)")}</label>
+          <input id="acDefault" class="input" />
+        </div>
+        <div class="tool-section">
+          <h4>${msg("أو معادلة إكسل تكتب مباشرة بالخلايا", "Or Native Excel Formula")}</h4>
+          <input id="acFormula" class="input" dir="ltr" placeholder="=[الكمية] * [سعر الوحدة]" />
+          <div style="display:flex;flex-wrap:wrap;gap:5px;">${chips}</div>
+        </div>
+      `,
+      onMount: (body) => {
+        const f = body.querySelector("#acFormula");
+        body.querySelectorAll(".fc-chip").forEach((ch) =>
+          ch.addEventListener("click", () => {
+            f.value += (f.value ? " " : "=") + `[${ch.dataset.col}]`;
+            f.focus();
+          })
+        );
+      },
+      buttons: [
+        { label: msg("إلغاء", "Cancel"), onClick: (c) => c() },
+        {
+          label: msg("إضافة في Excel", "Add in Excel"),
+          variant: "btn-primary",
+          onClick: async (close) => {
+            const name = $("acName").value.trim();
+            if (!name) return showToast(msg("أدخل اسم العمود", "Enter column name"), "warn");
+            const def = $("acDefault").value;
+            const formula = $("acFormula").value.trim();
+            close();
+            await addColumnLive(sheet, name, def, formula);
+          },
+        },
+      ],
+    });
+  }
+
+  function openFilterModal(sheet) {
+    const ui = getUi(sheet.name);
+    openModal({
+      title: msg("تصفية الشيت", "Filter Sheet"),
+      bodyHtml: `
+        <div class="form-group"><label>${msg("العمود", "Column")}</label><select id="afCol" class="input">${sheet.columns.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join("")}</select></div>
+        <div class="form-group"><label>${msg("الشرط", "Condition")}</label>
+          <select id="afOp" class="input">
+            <option value="contains">${msg("يحتوي على", "Contains")}</option>
+            <option value="equals">${msg("يساوي (=)", "Equals")}</option>
+            <option value="gt">${msg("أكبر من (>)", "Greater than")}</option>
+            <option value="gte">${msg("أكبر أو يساوي (≥)", "Greater or equal")}</option>
+            <option value="lt">${msg("أصغر من (<)", "Less than")}</option>
+            <option value="empty">${msg("فارغ", "Empty")}</option>
+            <option value="not_empty">${msg("غير فارغ", "Not empty")}</option>
+          </select>
+        </div>
+        <div class="form-group"><label>${msg("القيمة", "Value")}</label><input id="afVal" class="input" /></div>
+      `,
+      buttons: [
+        {
+          label: msg("مسح الفلاتر", "Clear"),
+          onClick: (close) => {
+            ui.filters = [];
+            ui.page = 1;
+            close();
+            renderDataTab(sheet);
+          },
+        },
+        {
+          label: msg("تطبيق", "Apply"),
+          variant: "btn-primary",
+          onClick: (close) => {
+            ui.filters.push({ column: $("afCol").value, op: $("afOp").value, value: $("afVal").value });
+            ui.page = 1;
+            close();
+            renderDataTab(sheet);
+          },
+        },
+      ],
+    });
+  }
+
+  function openCleanModal(sheet) {
+    openModal({
+      title: msg("أدوات تنظيف مباشرة على شيت Excel", "Live Excel Cleaning Tools"),
+      bodyHtml: `
+        <div class="tool-section">
+          <h4>${msg("1. بحث واستبدال مباشر", "1. Live Find & Replace")}</h4>
+          <input id="clFind" class="input" placeholder="${msg("ابحث عن...", "Find...")}" />
+          <input id="clRep" class="input" placeholder="${msg("استبدل بـ...", "Replace with...")}" />
+          <button id="clRunFR" type="button" class="btn btn-primary btn-sm">${msg("تنفيذ الاستبدال في Excel", "Replace in Excel")}</button>
+        </div>
+        <div class="tool-section">
+          <h4>${msg("2. تنظيف سريع", "2. Quick Cleanup")}</h4>
+          <button id="clTrim" type="button" class="btn btn-secondary btn-sm">${msg("تنظيف المسافات الزائدة", "Trim Extra Spaces")}</button>
+          <button id="clDedupe" type="button" class="btn btn-secondary btn-sm">${msg("حذف الصفوف المكررة", "Remove Duplicate Rows")}</button>
+        </div>
+      `,
+      onMount: (body, close) => {
+        body.querySelector("#clRunFR").addEventListener("click", async () => {
+          const find = body.querySelector("#clFind").value;
+          const rep = body.querySelector("#clRep").value;
+          if (!find) return;
+          const rx = new RegExp(find.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi");
+          let changed = 0;
+          for (const r of sheet.rows) {
+            let dirty = false;
+            const newVals = { ...r.values };
+            for (const c of sheet.columns) {
+              const s = String(r.values[c] ?? "");
+              if (rx.test(s)) {
+                newVals[c] = s.replace(rx, rep);
+                dirty = true;
+                changed += 1;
+              }
+            }
+            if (dirty) await updateRowLive(sheet, r, newVals);
+          }
+          close();
+          showToast(msg(`تم استبدال ${changed} خلية ✓`, `Replaced ${changed} cell(s) ✓`));
+        });
+
+        body.querySelector("#clTrim").addEventListener("click", async () => {
+          let changed = 0;
+          for (const r of sheet.rows) {
+            let dirty = false;
+            const newVals = { ...r.values };
+            for (const c of sheet.columns) {
+              if (typeof r.values[c] === "string") {
+                const cleaned = r.values[c].replace(/\s+/g, " ").trim();
+                if (cleaned !== r.values[c]) {
+                  newVals[c] = cleaned;
+                  dirty = true;
+                  changed += 1;
+                }
+              }
+            }
+            if (dirty) await updateRowLive(sheet, r, newVals);
+          }
+          close();
+          showToast(msg(`تم تنظيف ${changed} خلية ✓`, `Trimmed ${changed} cell(s) ✓`));
+        });
+
+        body.querySelector("#clDedupe").addEventListener("click", async () => {
+          const seen = new Set();
+          const dups = [];
+          for (const r of sheet.rows) {
+            const key = sheet.columns.map((c) => String(r.values[c] ?? "").trim().toLowerCase()).join("||");
+            if (seen.has(key)) dups.push(r);
+            else seen.add(key);
+          }
+          close();
+          if (!dups.length) showToast(msg("لا توجد صفوف مكررة", "No duplicate rows found"));
+          else await deleteRowsLive(sheet, dups);
+        });
+      },
+      buttons: [{ label: msg("إغلاق", "Close"), onClick: (c) => c() }],
+    });
+  }
+
+  function openCreateSheetModal() {
+    openModal({
+      title: msg("إنشاء شيت جديد في Excel", "Create New Excel Sheet"),
+      bodyHtml: `
+        <div class="form-group"><label>${msg("اسم الشيت", "Sheet Name")}</label><input id="csName" class="input" placeholder="${msg("مثال: الطلبات", "e.g. Orders")}" /></div>
+        <div class="form-group"><label>${msg("الأعمدة (مفصولة بفاصلة)", "Columns (comma separated)")}</label><input id="csCols" class="input" placeholder="${msg("الاسم, التاريخ, المبلغ", "Name, Date, Amount")}" /></div>
+      `,
+      buttons: [
+        { label: msg("إلغاء", "Cancel"), onClick: (c) => c() },
+        {
+          label: msg("إنشاء", "Create"),
+          variant: "btn-primary",
+          onClick: async (close) => {
+            const name = $("csName").value.trim();
+            const cols = $("csCols").value.split(/[,،]/).map((s) => s.trim()).filter(Boolean);
+            if (!name) return;
+            close();
+            await createSheetLive(name, cols);
+          },
+        },
+      ],
+    });
+  }
+
+  // --- Theme, Language & Event Binding ---
+
+  function applyTheme() {
+    document.documentElement.setAttribute("data-theme", state.theme);
+    localStorage.setItem("ep_theme", state.theme);
+    $("addinSun").classList.toggle("hidden", state.theme !== "dark");
+    $("addinMoon").classList.toggle("hidden", state.theme === "dark");
+    renderActiveSheet();
+  }
+
+  function applyLang() {
+    document.documentElement.lang = state.lang;
+    document.documentElement.dir = state.lang === "ar" ? "rtl" : "ltr";
+    localStorage.setItem("ep_lang", state.lang);
+    $("addinLangBtn").textContent = state.lang === "ar" ? "EN" : "ع";
+    renderSheetStrip();
+    if (state.activeView === "overview") openOverview();
+    else renderActiveSheet();
+  }
+
+  function bindEvents() {
+    $("addinSyncBtn").addEventListener("click", () => syncFromExcel(true));
+    $("addinThemeBtn").addEventListener("click", () => {
+      state.theme = state.theme === "dark" ? "light" : "dark";
+      applyTheme();
+    });
+    $("addinLangBtn").addEventListener("click", () => {
+      state.lang = state.lang === "ar" ? "en" : "ar";
+      applyLang();
+    });
+
+    document.querySelectorAll(".addin-tab-btn").forEach((b) =>
+      b.addEventListener("click", () => switchTab(b.dataset.tab))
+    );
+
+    $("overviewNewSheetBtn").addEventListener("click", openCreateSheetModal);
+
+    $("addinSearchInput").addEventListener("input", (e) => {
+      const sh = getActiveSheet();
+      if (!sh) return;
+      const ui = getUi(sh.name);
+      ui.search = e.target.value;
+      ui.page = 1;
+      renderDataTab(sh);
+    });
+
+    $("addinPrevBtn").addEventListener("click", () => {
+      const sh = getActiveSheet();
+      if (!sh) return;
+      const ui = getUi(sh.name);
+      if (ui.page > 1) { ui.page -= 1; renderDataTab(sh); }
+    });
+    $("addinNextBtn").addEventListener("click", () => {
+      const sh = getActiveSheet();
+      if (!sh) return;
+      const ui = getUi(sh.name);
+      ui.page += 1;
+      renderDataTab(sh);
+    });
+
+    $("addinAddRowBtn").addEventListener("click", () => { const sh = getActiveSheet(); if (sh) openRowModal(sh, null); });
+    $("addinAddColBtn").addEventListener("click", () => { const sh = getActiveSheet(); if (sh) openAddColModal(sh); });
+    $("addinFilterBtn").addEventListener("click", () => { const sh = getActiveSheet(); if (sh) openFilterModal(sh); });
+    $("addinCleanBtn").addEventListener("click", () => { const sh = getActiveSheet(); if (sh) openCleanModal(sh); });
+
+    $("addinDeleteSelBtn").addEventListener("click", async () => {
+      const sh = getActiveSheet();
+      if (!sh) return;
+      const ui = getUi(sh.name);
+      const rows = sh.rows.filter((r) => ui.selectedIds.has(r._id));
+      if (!rows.length || !confirm(msg(`حذف ${rows.length} سجل من Excel؟`, `Delete ${rows.length} row(s)?`))) return;
+      ui.selectedIds.clear();
+      await deleteRowsLive(sh, rows);
+    });
+
+    $("addinRenameSheetBtn").addEventListener("click", () => {
+      const sh = getActiveSheet();
+      if (!sh) return;
+      const nn = prompt(msg("الاسم الجديد للشيت:", "New sheet name:"), sh.name);
+      if (nn && nn.trim() && nn.trim() !== sh.name) renameSheetLive(sh.name, nn.trim());
+    });
+    $("addinDupSheetBtn").addEventListener("click", () => { const sh = getActiveSheet(); if (sh) duplicateSheetLive(sh.name); });
+    $("addinDelSheetBtn").addEventListener("click", () => {
+      const sh = getActiveSheet();
+      if (sh && confirm(msg(`حذف الشيت "${sh.name}"؟`, `Delete sheet "${sh.name}"?`))) deleteSheetLive(sh.name);
+    });
+
+    // Native Excel Insert Buttons
+    $("addinInsertSummaryBtn").addEventListener("click", () => {
+      const sh = getActiveSheet();
+      if (!sh) return;
+      const matrix = sh.columns.map((col) => {
+        const nonEmpty = sh.rows.map((r) => r.values[col]).filter((v) => v !== "" && v !== null && v !== undefined);
+        const nums = sh.columnTypes[col] === "number" ? nonEmpty.map(toNum).filter((n) => n !== null) : [];
+        const sum = nums.length ? nums.reduce((a, b) => a + b, 0) : "";
+        const avg = nums.length ? Number((sum / nums.length).toFixed(2)) : "";
+        return [col, sh.columnTypes[col], nonEmpty.length, new Set(nonEmpty.map(String)).size, sum, avg];
+      });
+      writeReportSheetToExcel(`Summary_${sh.name}`, ["Column", "Type", "Non-Empty", "Unique", "Sum", "Average"], matrix);
+    });
+
+    ["addinPivotGroup", "addinPivotAgg", "addinPivotVal"].forEach((id) =>
+      $(id).addEventListener("change", () => { const sh = getActiveSheet(); if (sh) renderPivotTab(sh); })
+    );
+    $("addinInsertPivotBtn").addEventListener("click", () => {
+      const sh = getActiveSheet();
+      if (!sh || !state.lastPivot) return;
+      const { groupCol, agg, valCol, items } = state.lastPivot;
+      const matrix = items.map((it) => [it.label, it.value, it.row_count, it.share_pct ?? ""]);
+      writeReportSheetToExcel(`Pivot_${sh.name}`, [groupCol, `${agg}(${valCol || "rows"})`, "Count", "Share %"], matrix, "bar");
+    });
+
+    ["addinChartType", "addinChartX", "addinChartAgg", "addinChartY"].forEach((id) =>
+      $(id).addEventListener("change", () => { const sh = getActiveSheet(); if (sh) renderChartsTab(sh); })
+    );
+    $("addinInsertChartBtn").addEventListener("click", () => {
+      const sh = getActiveSheet();
+      if (!sh) return;
+      const xCol = $("addinChartX").value;
+      const agg = $("addinChartAgg").value;
+      const yCol = $("addinChartY").value;
+      const cType = $("addinChartType").value;
+      const items = computePivotData(sh, xCol, agg, yCol);
+      const matrix = items.map((it) => [it.label, it.value]);
+      writeReportSheetToExcel(`Chart_${sh.name}`, [xCol, `${agg}(${yCol || "rows"})`], matrix, cType);
+    });
+    $("addinDownloadPngBtn").addEventListener("click", () => {
+      if (state.activeChartInst) state.activeChartInst.downloadPng(`${state.activeSheetName || "chart"}.png`);
+    });
+
+    $("modalCloseBtn").addEventListener("click", closeModal);
+    $("modalBackdrop").addEventListener("click", (e) => { if (e.target === $("modalBackdrop")) closeModal(); });
+  }
+
+  // --- Bootstrap Office.js (or Preview Fallback) ---
+
+  async function bootstrap(isExcel) {
+    state.isExcelHost = isExcel;
+    applyTheme();
+    applyLang();
+    bindEvents();
+
+    const pill = $("addinModePill");
+    if (isExcel) {
+      pill.textContent = msg("متصل بـ Excel مباشرة ✓", "Live Excel Connected ✓");
+      pill.classList.remove("preview");
+      $("previewBanner").classList.add("hidden");
+
+      // Auto-follow worksheet switches inside Excel!
+      try {
+        await Excel.run(async (context) => {
+          context.workbook.worksheets.onActivated.add(async (event) => {
+            await syncFromExcel(false);
+          });
+          await context.sync();
+        });
+      } catch {
+        // Older Excel versions may not support onActivated
+      }
+    } else {
+      pill.textContent = msg("وضع المعاينة", "Preview Mode");
+      pill.classList.add("preview");
+      $("previewBanner").classList.remove("hidden");
+    }
+
+    await syncFromExcel(false);
+  }
+
+  let booted = false;
+  function safeBoot(isExcel) {
+    if (booted) return;
+    booted = true;
+    bootstrap(isExcel);
+  }
+
+  if (typeof Office !== "undefined" && Office.onReady) {
+    Office.onReady((info) => {
+      safeBoot(info && info.host === Office.HostType.Excel);
+    });
+    // Fallback timeout if Office.js is blocked offline outside Excel
+    setTimeout(() => safeBoot(false), 1800);
+  } else {
+    document.addEventListener("DOMContentLoaded", () => safeBoot(false));
+  }
+})();

@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://lordmustafa.github.io/sheet-studio/sitemap.xml

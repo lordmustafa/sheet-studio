@@ -1,0 +1,25 @@
+# Python & virtual environments
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+.pytest_cache/
+
+# Local runtime state & self-signed SSL certificates (auto-generated locally)
+certs/
+data/
+*.log
+
+# Packaging / PyInstaller artifacts
+build/
+dist/
+*.spec
+_site/
+
+# OS & Editor files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

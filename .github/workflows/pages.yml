@@ -1,0 +1,54 @@
+name: Deploy Zero-Code Studio & Excel Add-in to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure Pages
+        id: pages
+        uses: actions/configure-pages@v5
+
+      - name: Assemble static site & Cloud Excel Add-in Manifest
+        env:
+          BASE_URL: ${{ steps.pages.outputs.base_url }}
+          ORIGIN_URL: ${{ steps.pages.outputs.origin }}
+        run: |
+          mkdir -p _site
+          cp -R frontend/* _site/
+          cp addin/manifest.cloud.xml _site/SheetStudio_Cloud_Manifest.xml
+          touch _site/.nojekyll
+
+          CLEAN_BASE="${BASE_URL%/}"
+          for f in _site/SheetStudio_Cloud_Manifest.xml _site/robots.txt _site/sitemap.xml; do
+            sed -i "s|__SITE_BASE_URL__|${CLEAN_BASE}|g" "$f"
+            sed -i "s|__SITE_ORIGIN__|${ORIGIN_URL}|g" "$f"
+          done
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: "_site"
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

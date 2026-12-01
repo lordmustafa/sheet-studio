@@ -1,0 +1,628 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SheetStudio — استوديو شيتات مايكروسوفت إكسل | Microsoft Excel Multi-Sheet Studio</title>
+  <meta name="description" content="SheetStudio turns any Microsoft Excel link (OneDrive, SharePoint, Office 365) or workbook into a zero-code multi-sheet operations dashboard & native Excel Add-in with CRUD, formulas, cleaning tools, KPIs, pivot tables, and charts on macOS & Windows." />
+  <meta name="keywords" content="Microsoft Excel, Excel Add-in, Office.js, Excel Dashboard, Multi-Sheet CRUD, OneDrive Excel, SharePoint Excel, Excel Analytics, Pivot Table, Python FastAPI, استوديو إكسل, إضافة إكسل, تحليل بيانات إكسل" />
+  <meta name="author" content="Mustafa Mohammed Rasheed" />
+  <meta name="robots" content="index, follow" />
+  <meta name="theme-color" content="#10b981" />
+
+  <!-- Canonical & OpenGraph / Social Preview -->
+  <link rel="canonical" href="https://lordmustafa.github.io/sheet-studio/" />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://lordmustafa.github.io/sheet-studio/" />
+  <meta property="og:site_name" content="SheetStudio" />
+  <meta property="og:title" content="SheetStudio — Turn Any Microsoft Excel Workbook Into an Operations Studio" />
+  <meta property="og:description" content="Zero-code Microsoft Excel Add-in & Web Studio for macOS and Windows. Read all sheets automatically with full CRUD, formulas, data cleaning, KPIs, pivot tables, and charts." />
+  <meta property="og:image" content="https://lordmustafa.github.io/sheet-studio/assets/og-banner.png" />
+
+  <!-- Twitter Card -->
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="SheetStudio — Microsoft Excel Multi-Sheet Studio & Add-in" />
+  <meta name="twitter:description" content="Zero-code Microsoft Excel Add-in & Web Studio with full CRUD, formulas, KPIs, pivot tables, and charts for every worksheet." />
+  <meta name="twitter:image" content="https://lordmustafa.github.io/sheet-studio/assets/og-banner.png" />
+
+  <!-- Icons & PWA Manifest -->
+  <link rel="icon" type="image/png" href="./assets/favicon.png" />
+  <link rel="apple-touch-icon" href="./assets/icon-192.png" />
+  <link rel="manifest" href="./site.webmanifest" />
+
+  <!-- Structured Data (JSON-LD) for Google Rich Results -->
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "SheetStudio",
+    "applicationCategory": "BusinessApplication",
+    "operatingSystem": "Windows, macOS, Web, Microsoft Excel",
+    "offers": {
+      "@type": "Offer",
+      "price": "0",
+      "priceCurrency": "USD"
+    },
+    "description": "Zero-code Microsoft Excel multi-sheet operations studio and native Office.js Excel Add-in with CRUD, computed formulas, data cleaning, analytics, pivot tables, and charts.",
+    "featureList": [
+      "Automatic multi-sheet parsing from OneDrive, SharePoint, and local Excel files",
+      "Native Microsoft Excel Taskpane Add-in via Office.js",
+      "Inline cell editing, add/delete rows, and Undo/Redo",
+      "Computed formula columns and bulk data cleaning tools",
+      "Automatic KPI cards, column profiling, pivot tables, and offline PNG charts"
+    ]
+  }
+  </script>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./css/styles.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Sidebar -->
+    <aside id="sidebar" class="sidebar">
+      <div class="sidebar-brand">
+        <div class="brand-logo">
+          <svg viewBox="0 0 28 28" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <rect width="28" height="28" rx="8" fill="url(#epGrad)" />
+            <path d="M8 9.5h12M8 14h12M8 18.5h8" stroke="#fff" stroke-width="2" stroke-linecap="round" />
+            <circle cx="19.5" cy="18.5" r="2.2" fill="#34D399" />
+            <defs>
+              <linearGradient id="epGrad" x1="0" y1="0" x2="28" y2="28" gradientUnits="userSpaceOnUse">
+                <stop stop-color="#10B981" />
+                <stop offset="1" stop-color="#047857" />
+              </linearGradient>
+            </defs>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <span class="brand-name">SheetStudio</span>
+          <span class="brand-sub" data-i18n="appSubtitle">استوديو شيتات إكسل</span>
+        </div>
+      </div>
+
+      <div class="sidebar-section">
+        <button id="navOverviewBtn" class="nav-item active" data-view="overview">
+          <span class="nav-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+          </span>
+          <span class="nav-label" data-i18n="navOverview">نظرة عامة على الملف</span>
+        </button>
+      </div>
+
+      <div class="sidebar-section sheets-section">
+        <div class="section-header">
+          <span data-i18n="sheetsListTitle">صفحات الشيتات</span>
+          <div class="section-header-actions">
+            <span id="sidebarSheetCount" class="count-pill">0</span>
+            <button id="addSheetSidebarBtn" class="icon-btn-sm" title="إضافة شيت جديد" data-i18n-title="addSheet">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 5v14M5 12h14"/></svg>
+            </button>
+          </div>
+        </div>
+        <div id="sheetNavList" class="sheet-nav-list">
+          <div class="sidebar-empty" data-i18n="noSheetsYet">لم يتم تحميل ملف بعد</div>
+        </div>
+      </div>
+
+      <div id="sidebarFooter" class="sidebar-footer hidden">
+        <div class="wb-status-card">
+          <div class="wb-status-top">
+            <span id="wbFilename" class="wb-filename" title="">—</span>
+            <span id="wbDirtyDot" class="dirty-dot hidden" title="تعديلات غير مصدّرة"></span>
+          </div>
+          <div class="wb-status-meta">
+            <span id="wbProviderBadge" class="provider-badge">Excel</span>
+            <span id="wbLoadedTime" class="wb-time"></span>
+          </div>
+          <div class="wb-footer-actions">
+            <button id="exportFullWbBtn" class="btn btn-primary btn-sm full-width">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              <span data-i18n="exportFullWorkbook">تصدير الملف بالكامل</span>
+            </button>
+            <button id="pushGraphBtn" class="btn btn-accent btn-sm full-width hidden">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
+              <span data-i18n="pushToMicrosoft">حفظ التعديلات في OneDrive</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Workspace -->
+    <div class="main-column">
+      <!-- Top Bar -->
+      <header class="topbar">
+        <div class="topbar-left">
+          <button id="toggleSidebarBtn" class="icon-btn" title="القائمة">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+          </button>
+
+          <form id="topUrlForm" class="url-bar-form">
+            <div class="url-input-wrap">
+              <span class="url-icon">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+              </span>
+              <input
+                id="topUrlInput"
+                type="url"
+                class="url-input"
+                dir="ltr"
+                placeholder="https://1drv.ms/x/... أو رابط SharePoint / Excel Online"
+                data-i18n-placeholder="urlPlaceholder"
+              />
+            </div>
+            <button id="topLoadUrlBtn" type="submit" class="btn btn-primary btn-sm">
+              <span data-i18n="loadBtn">قراءة الرابط</span>
+            </button>
+            <button id="refreshWbBtn" type="button" class="icon-btn hidden" title="إعادة تحميل من الرابط" data-i18n-title="refreshLink">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+            </button>
+          </form>
+        </div>
+
+        <div class="topbar-right">
+          <label class="btn btn-ghost btn-sm upload-trigger" title="رفع ملف إكسل من جهازك">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+            <span class="hide-sm" data-i18n="uploadBtn">رفع ملف</span>
+            <input id="fileUploadInput" type="file" accept=".xlsx,.xlsm,.xls,.csv" hidden />
+          </label>
+
+          <button id="msAccountBtn" class="btn btn-ghost btn-sm" title="حساب مايكروسوفت للملفات الخاصة">
+            <span class="ms-dot" id="msStatusDot"></span>
+            <span class="hide-sm" id="msAccountLabel" data-i18n="msAccountBtn">حساب مايكروسوفت</span>
+          </button>
+
+          <button id="quickGuideBtn" class="btn btn-secondary btn-sm" title="دليل الاستخدام السهل بدون أي كود">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+            <span class="hide-sm" id="guideBtnLabel">كيف أستخدمه؟</span>
+          </button>
+
+          <button id="langToggleBtn" class="icon-btn text-btn" title="تغيير اللغة / Switch Language">EN</button>
+
+          <button id="themeToggleBtn" class="icon-btn" title="تبديل المظهر">
+            <svg id="themeIconSun" class="hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
+            <svg id="themeIconMoon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+          </button>
+        </div>
+      </header>
+
+      <!-- Main Content Container -->
+      <main id="mainContent" class="main-content">
+        <!-- Welcome / Connect Screen (shown when no workbook loaded) -->
+        <section id="welcomeView" class="welcome-view">
+          <div class="hero-card">
+            <div class="hero-badge">
+              <span class="pulse-dot"></span>
+              <span data-i18n="heroBadge">يعمل محلياً على Mac و Windows • بدون خوادم خارجية</span>
+            </div>
+            <h1 class="hero-title" data-i18n="heroTitle">حوّل أي ملف مايكروسوفت إكسل إلى لوحة عمليات احترافية</h1>
+            <p class="hero-desc" data-i18n="heroDesc">
+              الصق رابط ملف Excel من OneDrive أو SharePoint أو Office 365، وسأقرأ جميع الشيتات تلقائياً وأنشئ صفحة مستقلة لكل شيت تشمل التعديل والإضافة والحذف والفلترة والإحصائيات والرسوم البيانية والتصدير.
+            </p>
+
+            <form id="heroUrlForm" class="hero-url-form">
+              <input
+                id="heroUrlInput"
+                type="url"
+                class="hero-url-input"
+                dir="ltr"
+                placeholder="https://1drv.ms/x/s!... أو https://company.sharepoint.com/:x:/..."
+                data-i18n-placeholder="heroUrlPlaceholder"
+              />
+              <button type="submit" class="btn btn-primary btn-lg" id="heroLoadBtn">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+                <span data-i18n="heroLoadCta">قراءة كل الشيتات</span>
+              </button>
+            </form>
+
+            <div class="provider-pills">
+              <span class="pill">OneDrive (1drv.ms)</span>
+              <span class="pill">SharePoint / Office 365</span>
+              <span class="pill">Microsoft Graph (ملفات خاصة)</span>
+              <span class="pill">روابط .xlsx / .xls / .csv</span>
+              <span class="pill">Google Sheets</span>
+            </div>
+
+            <div class="hero-secondary-actions">
+              <button id="loadDemoBtn" class="btn btn-secondary">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
+                <span data-i18n="tryDemoBtn">تجربة ملف عملي جاهز (4 شيتات)</span>
+              </button>
+              <label class="btn btn-ghost upload-trigger">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+                <span data-i18n="uploadLocalBtn">أو اختر ملف إكسل من جهازك</span>
+                <input id="heroFileInput" type="file" accept=".xlsx,.xlsm,.xls,.csv" hidden />
+              </label>
+              <button id="heroInstallAddinBtn" type="button" class="btn btn-ghost">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18M14 9l3 3-3 3"/></svg>
+                <span id="heroAddinLabel">تشغيل داخل برنامج Excel نفسه</span>
+              </button>
+            </div>
+
+            <div id="recentLinksBox" class="recent-links hidden">
+              <div class="recent-header" data-i18n="recentLinks">الروابط المستخدمة مؤخراً</div>
+              <div id="recentLinksList" class="recent-list"></div>
+            </div>
+          </div>
+
+          <div class="features-grid">
+            <div class="feature-card">
+              <div class="feature-icon emerald">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="16" y2="17"/></svg>
+              </div>
+              <h3 data-i18n="feat1Title">صفحة مستقلة لكل شيت</h3>
+              <p data-i18n="feat1Desc">يقرأ جميع صفحات الإكسل تلقائياً مع كشف ذكي لصف العناوين وأنواع البيانات.</p>
+            </div>
+            <div class="feature-card">
+              <div class="feature-icon blue">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
+              </div>
+              <h3 data-i18n="feat2Title">كل عمليات CRUD والتنظيف</h3>
+              <p data-i18n="feat2Desc">إضافة وتعديل فوري للخلايا، حذف جماعي، معادلات أعمدة، بحث واستبدال، وتراجع Undo/Redo.</p>
+            </div>
+            <div class="feature-card">
+              <div class="feature-icon purple">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+              </div>
+              <h3 data-i18n="feat3Title">إحصائيات ورسوم وجداول محورية</h3>
+              <p data-i18n="feat3Desc">تحليل تلقائي لكل عمود، تجميع Group-By، ورسوم بيانية تفاعلية قابلة للتحميل كـ PNG.</p>
+            </div>
+          </div>
+        </section>
+
+        <!-- Workbook Overview View -->
+        <section id="overviewView" class="view-section hidden">
+          <div class="page-header">
+            <div>
+              <h2 id="overviewTitle" class="page-title">نظرة عامة</h2>
+              <p id="overviewSubtitle" class="page-subtitle"></p>
+            </div>
+            <div class="page-header-actions">
+              <button id="overviewAddSheetBtn" class="btn btn-secondary btn-sm">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
+                <span data-i18n="addSheet">شيت جديد</span>
+              </button>
+              <button id="overviewExportBtn" class="btn btn-primary btn-sm">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                <span data-i18n="exportFullWorkbook">تصدير الملف بالكامل</span>
+              </button>
+            </div>
+          </div>
+
+          <div id="overviewKpis" class="kpi-grid"></div>
+
+          <div class="overview-grid">
+            <div class="card">
+              <div class="card-header">
+                <h3 data-i18n="allSheetsPages">جميع صفحات الشيتات</h3>
+                <span class="muted-text" data-i18n="clickSheetToOpen">اضغط على أي شيت لفتح صفحته الكاملة</span>
+              </div>
+              <div id="overviewSheetCards" class="sheet-cards-grid"></div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <h3 data-i18n="rowsComparison">مقارنة عدد السجلات بين الشيتات</h3>
+              </div>
+              <div id="overviewChartContainer" class="chart-box"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Dedicated Sheet Page View -->
+        <section id="sheetView" class="view-section hidden">
+          <div class="page-header sheet-page-header">
+            <div class="sheet-title-wrap">
+              <div class="sheet-badge-icon" id="activeSheetIcon">S</div>
+              <div>
+                <div class="sheet-title-row">
+                  <h2 id="sheetPageTitle" class="page-title">—</h2>
+                  <span id="sheetStatsBadge" class="meta-pill">0 × 0</span>
+                </div>
+                <p class="page-subtitle" data-i18n="sheetDoubleClickHint">تلميح: اضغط مرتين على أي خلية للتعديل السريع المباشر</p>
+              </div>
+            </div>
+
+            <div class="page-header-actions">
+              <button id="undoBtn" class="icon-btn" title="تراجع (Undo)" disabled>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 14 4 9 9 4"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>
+              </button>
+              <button id="redoBtn" class="icon-btn" title="إعادة (Redo)" disabled>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 14 20 9 15 4"/><path d="M4 20v-7a4 4 0 0 1 4-4h12"/></svg>
+              </button>
+
+              <div class="dropdown">
+                <button id="exportMenuBtn" class="btn btn-secondary btn-sm">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                  <span data-i18n="exportSheet">تصدير الشيت</span>
+                </button>
+                <div id="exportDropdown" class="dropdown-menu hidden">
+                  <button class="dropdown-item" data-export="xlsx">Excel (.xlsx)</button>
+                  <button class="dropdown-item" data-export="csv">CSV (.csv)</button>
+                  <button class="dropdown-item" data-export="json">JSON (.json)</button>
+                  <button class="dropdown-item" data-export="print" data-i18n="printReport">طباعة / PDF</button>
+                </div>
+              </div>
+
+              <div class="dropdown">
+                <button id="sheetManageBtn" class="icon-btn" title="إدارة الشيت">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="1"/><circle cx="12" cy="5" r="1"/><circle cx="12" cy="19" r="1"/></svg>
+                </button>
+                <div id="sheetManageDropdown" class="dropdown-menu hidden">
+                  <button class="dropdown-item" id="renameSheetAction" data-i18n="renameSheet">إعادة تسمية الشيت</button>
+                  <button class="dropdown-item" id="duplicateSheetAction" data-i18n="duplicateSheet">نسخ الشيت</button>
+                  <button class="dropdown-item danger" id="deleteSheetAction" data-i18n="deleteSheet">حذف الشيت</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Sheet Sub-Navigation Tabs -->
+          <div class="tabs-bar">
+            <button class="tab-btn active" data-tab="data">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="9" y1="21" x2="9" y2="9"/></svg>
+              <span data-i18n="tabData">البيانات والعمليات</span>
+            </button>
+            <button class="tab-btn" data-tab="analytics">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21.21 15.89A10 10 0 1 1 8 2.83"/><path d="M22 12A10 10 0 0 0 12 2v10z"/></svg>
+              <span data-i18n="tabAnalytics">الإحصائيات والتحليل</span>
+            </button>
+            <button class="tab-btn" data-tab="pivot">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="9"/><rect x="14" y="3" width="7" height="5"/><rect x="14" y="12" width="7" height="9"/><rect x="3" y="16" width="7" height="5"/></svg>
+              <span data-i18n="tabPivot">التجميع والجدول المحوري</span>
+            </button>
+            <button class="tab-btn" data-tab="charts">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+              <span data-i18n="tabCharts">الرسوم البيانية</span>
+            </button>
+          </div>
+
+          <!-- TAB 1: Data Table & All CRUD Operations -->
+          <div id="tabData" class="tab-panel active">
+            <div class="toolbar-card">
+              <div class="toolbar-row">
+                <div class="search-box">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                  <input id="sheetSearchInput" type="search" placeholder="ابحث في كل أعمدة الشيت..." data-i18n-placeholder="searchPlaceholder" />
+                </div>
+
+                <div class="toolbar-buttons">
+                  <button id="addRowBtn" class="btn btn-primary btn-sm">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 5v14M5 12h14"/></svg>
+                    <span data-i18n="addRow">إضافة سجل</span>
+                  </button>
+                  <button id="addColumnBtn" class="btn btn-secondary btn-sm">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="12" y1="3" x2="12" y2="21"/><line x1="15" y1="12" x2="19" y2="12"/><line x1="17" y1="10" x2="17" y2="14"/></svg>
+                    <span data-i18n="addColumn">عمود / معادلة</span>
+                  </button>
+                  <button id="openFilterBtn" class="btn btn-ghost btn-sm">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>
+                    <span data-i18n="filterBtn">تصفية</span>
+                    <span id="filterCountBadge" class="mini-badge hidden">0</span>
+                  </button>
+                  <button id="openToolsBtn" class="btn btn-ghost btn-sm">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>
+                    <span data-i18n="cleaningTools">أدوات التنظيف</span>
+                  </button>
+                  <button id="manageColsBtn" class="btn btn-ghost btn-sm">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+                    <span data-i18n="columnsBtn">الأعمدة</span>
+                  </button>
+                </div>
+              </div>
+
+              <!-- Active Filter Chips -->
+              <div id="activeFiltersBar" class="active-filters hidden"></div>
+
+              <!-- Bulk Selection Bar -->
+              <div id="bulkBar" class="bulk-bar hidden">
+                <span id="bulkSelectedText"></span>
+                <div class="bulk-actions">
+                  <button id="bulkDeleteBtn" class="btn btn-danger btn-sm" data-i18n="deleteSelected">حذف المحدد</button>
+                  <button id="clearSelectionBtn" class="btn btn-ghost btn-sm" data-i18n="clearSelection">إلغاء التحديد</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Data Table Card -->
+            <div class="table-card">
+              <div class="table-scroll">
+                <table id="dataTable" class="data-table">
+                  <thead id="tableHead"></thead>
+                  <tbody id="tableBody"></tbody>
+                  <tfoot id="tableFoot"></tfoot>
+                </table>
+              </div>
+              <div class="table-footer">
+                <div id="tableInfoText" class="muted-text"></div>
+                <div class="pagination-controls">
+                  <select id="pageSizeSelect" class="select-sm">
+                    <option value="25">25</option>
+                    <option value="50" selected>50</option>
+                    <option value="100">100</option>
+                    <option value="250">250</option>
+                  </select>
+                  <button id="prevPageBtn" class="btn btn-ghost btn-sm" data-i18n="prevPage">السابق</button>
+                  <span id="pageIndicator" class="page-indicator">1 / 1</span>
+                  <button id="nextPageBtn" class="btn btn-ghost btn-sm" data-i18n="nextPage">التالي</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- TAB 2: Analytics & Profiling -->
+          <div id="tabAnalytics" class="tab-panel hidden">
+            <div id="analyticsKpis" class="kpi-grid"></div>
+            <div class="card">
+              <div class="card-header">
+                <h3 data-i18n="columnProfiling">تحليل تفصيلي لكل عمود</h3>
+              </div>
+              <div class="table-scroll">
+                <table class="data-table analytics-table">
+                  <thead>
+                    <tr>
+                      <th data-i18n="colName">العمود</th>
+                      <th data-i18n="colType">النوع</th>
+                      <th data-i18n="completeness">الاكتمال</th>
+                      <th data-i18n="uniqueVals">القيم الفريدة</th>
+                      <th data-i18n="sumLabel">المجموع</th>
+                      <th data-i18n="avgLabel">المتوسط</th>
+                      <th data-i18n="minMaxLabel">الأدنى / الأعلى</th>
+                      <th data-i18n="topValues">الأكثر تكراراً</th>
+                    </tr>
+                  </thead>
+                  <tbody id="analyticsTableBody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <!-- TAB 3: Pivot / Group-By -->
+          <div id="tabPivot" class="tab-panel hidden">
+            <div class="card control-panel">
+              <div class="form-grid-4">
+                <div class="form-group">
+                  <label data-i18n="groupByCol">تجميع حسب العمود</label>
+                  <select id="pivotGroupCol" class="input"></select>
+                </div>
+                <div class="form-group">
+                  <label data-i18n="aggregationOp">العملية الحسابية</label>
+                  <select id="pivotAggOp" class="input">
+                    <option value="sum" data-i18n="aggSum">المجموع (Sum)</option>
+                    <option value="avg" data-i18n="aggAvg">المتوسط (Avg)</option>
+                    <option value="count" data-i18n="aggCount">العدد (Count)</option>
+                    <option value="max" data-i18n="aggMax">الأعلى (Max)</option>
+                    <option value="min" data-i18n="aggMin">الأدنى (Min)</option>
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label data-i18n="valueCol">عمود القيمة الرقمية</label>
+                  <select id="pivotValueCol" class="input"></select>
+                </div>
+                <div class="form-group align-end">
+                  <button id="runPivotBtn" class="btn btn-primary full-width" data-i18n="computePivot">حساب الجدول المحوري</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="pivot-results-grid">
+              <div class="card">
+                <div class="card-header">
+                  <h3 id="pivotResultTitle" data-i18n="pivotTableTitle">نتائج التجميع</h3>
+                  <button id="exportPivotCsvBtn" class="btn btn-ghost btn-sm" data-i18n="exportCsv">تصدير CSV</button>
+                </div>
+                <div class="table-scroll">
+                  <table class="data-table">
+                    <thead>
+                      <tr>
+                        <th data-i18n="groupLabel">المجموعة</th>
+                        <th data-i18n="rowCountLabel">عدد السجلات</th>
+                        <th data-i18n="resultValue">القيمة</th>
+                        <th data-i18n="sharePct">النسبة %</th>
+                      </tr>
+                    </thead>
+                    <tbody id="pivotTableBody"></tbody>
+                  </table>
+                </div>
+              </div>
+              <div class="card">
+                <div class="card-header">
+                  <h3 data-i18n="pivotVisual">تمثيل مرئي للتجميع</h3>
+                </div>
+                <div id="pivotChartContainer" class="chart-box tall"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- TAB 4: Charts Studio -->
+          <div id="tabCharts" class="tab-panel hidden">
+            <div class="card control-panel">
+              <div class="form-grid-5">
+                <div class="form-group">
+                  <label data-i18n="chartType">نوع الرسم البياني</label>
+                  <select id="chartTypeSelect" class="input">
+                    <option value="bar" data-i18n="chartBar">أعمدة عمودية (Bar)</option>
+                    <option value="hbar" data-i18n="chartHBar">أعمدة أفقية (Horizontal)</option>
+                    <option value="line" data-i18n="chartLine">خطي / مساحي (Line)</option>
+                    <option value="donut" data-i18n="chartDonut">دائري (Donut)</option>
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label data-i18n="chartXAxis">المحور X (التصنيف)</label>
+                  <select id="chartXSelect" class="input"></select>
+                </div>
+                <div class="form-group">
+                  <label data-i18n="aggregationOp">العملية</label>
+                  <select id="chartAggSelect" class="input">
+                    <option value="sum" data-i18n="aggSum">المجموع (Sum)</option>
+                    <option value="avg" data-i18n="aggAvg">المتوسط (Avg)</option>
+                    <option value="count" data-i18n="aggCount">العدد (Count)</option>
+                    <option value="max" data-i18n="aggMax">الأعلى (Max)</option>
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label data-i18n="chartYAxis">المحور Y (القيمة)</label>
+                  <select id="chartYSelect" class="input"></select>
+                </div>
+                <div class="form-group align-end">
+                  <button id="downloadChartPngBtn" class="btn btn-secondary full-width">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                    <span data-i18n="downloadPng">تحميل PNG</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <h3 id="studioChartTitle" data-i18n="chartPreview">معاينة الرسم البياني</h3>
+              </div>
+              <div id="studioChartContainer" class="chart-box xl"></div>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- Generic Modal Overlay -->
+  <div id="modalBackdrop" class="modal-backdrop hidden">
+    <div id="modalDialog" class="modal-dialog" role="dialog" aria-modal="true">
+      <div class="modal-header">
+        <h3 id="modalTitle"></h3>
+        <button id="modalCloseBtn" class="icon-btn-sm">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <div id="modalBody" class="modal-body"></div>
+      <div id="modalFooter" class="modal-footer"></div>
+    </div>
+  </div>
+
+  <!-- Global Loading Overlay -->
+  <div id="loadingOverlay" class="loading-overlay hidden">
+    <div class="loader-box">
+      <div class="spinner"></div>
+      <p id="loadingText" data-i18n="loadingWorkbook">جاري قراءة ملف الإكسل وتحليل كل الشيتات...</p>
+    </div>
+  </div>
+
+  <!-- Drag & Drop Fullscreen Overlay -->
+  <div id="dropzoneOverlay" class="dropzone-overlay hidden">
+    <svg width="56" height="56" viewBox="0 0 24 24" fill="none" stroke="#10b981" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+    <h2 id="dropzoneTitle">أفلت ملف الإكسل هنا لقراءة كل الشيتات فوراً!</h2>
+    <p id="dropzoneSub" class="muted-text" style="color:#cbd5e1;font-size:14px;">يدعم .xlsx و .xlsm و .xls و .csv بدون أي إعدادات</p>
+  </div>
+
+  <!-- Toast Notifications Container -->
+  <div id="toastContainer" class="toast-container"></div>
+
+  <script src="./js/i18n.js"></script>
+  <script src="./js/charts.js"></script>
+  <script src="./js/browser_engine.js"></script>
+  <script src="./js/app.js"></script>
+</body>
+</html>
