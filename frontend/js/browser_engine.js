@@ -317,6 +317,69 @@ window.BrowserWorkbookEngine = (function () {
     return overview();
   }
 
+  function getTemplatesList(lang = "ar") {
+    const loc = String(lang || "ar").toLowerCase().startsWith("en") ? "en" : "ar";
+    const catalog = window.EXCEL_TEMPLATES_CATALOG || [];
+    return catalog.map((tpl) => {
+      const info = tpl[loc] || tpl.ar;
+      return {
+        id: tpl.id,
+        icon: tpl.icon,
+        color: tpl.color,
+        title: info.title,
+        category: info.category,
+        desc: info.desc,
+        filename: info.filename,
+        sheet_count: info.sheets.length,
+        sheets: info.sheets,
+      };
+    });
+  }
+
+  function loadTemplate(templateId, lang = "ar") {
+    const loc = String(lang || "ar").toLowerCase().startsWith("en") ? "en" : "ar";
+    const catalog = window.EXCEL_TEMPLATES_CATALOG || [];
+    const tpl = catalog.find((t) => t.id === templateId);
+    if (!tpl) throw new Error(`Template '${templateId}' not found`);
+    const info = tpl[loc] || tpl.ar;
+    store.sheets.clear();
+    for (const sh of info.sheets) {
+      const safeName = String(sh.name || "Sheet").replace(/[\[\]:*?/\\]/g, "_").slice(0, 31);
+      store.sheets.set(safeName, {
+        name: safeName,
+        columns: [...sh.columns],
+        rows: [],
+        nextId: 1,
+        undo: [],
+        redo: [],
+      });
+    }
+    store.filename = info.filename;
+    store.source_url = null;
+    store.provider = "template";
+    store.loaded_at = new Date().toISOString().slice(0, 19).replace("T", " ");
+    store.dirty = false;
+    return overview();
+  }
+
+  async function triggerTemplateExport(templateId, lang = "ar") {
+    const loc = String(lang || "ar").toLowerCase().startsWith("en") ? "en" : "ar";
+    const catalog = window.EXCEL_TEMPLATES_CATALOG || [];
+    const tpl = catalog.find((t) => t.id === templateId);
+    if (!tpl) throw new Error(`Template '${templateId}' not found`);
+    const info = tpl[loc] || tpl.ar;
+    const XLSX = await ensureSheetJS();
+    const wb = XLSX.utils.book_new();
+    wb.Workbook = { Views: [{ RTL: loc === "ar" }] };
+    for (const sh of info.sheets) {
+      const ws = XLSX.utils.aoa_to_sheet([sh.columns]);
+      ws["!cols"] = sh.columns.map((c) => ({ wch: Math.max(String(c).length + 8, 16) }));
+      const safeName = String(sh.name || "Sheet").replace(/[\[\]:*?/\\]/g, "_").slice(0, 31);
+      XLSX.utils.book_append_sheet(wb, ws, safeName);
+    }
+    XLSX.writeFile(wb, info.filename);
+  }
+
   function evalFormula(formula, rowValues, columns) {
     let expr = formula.trim().replace(/^=/, "");
     expr = expr.replace(/\[([^\]]+)\]/g, (_, col) => {
@@ -394,6 +457,14 @@ window.BrowserWorkbookEngine = (function () {
     if (path === "/api/history") return { items: JSON.parse(localStorage.getItem("ep_browser_history") || "[]") };
     if (path === "/api/auth/graph/status") return { connected: false, flow_status: "idle", msal_available: false };
     if (path === "/api/workbook/load-demo") return loadDemo();
+    if (path.startsWith("/api/templates")) {
+      const qIdx = path.indexOf("?");
+      const params = new URLSearchParams(qIdx >= 0 ? path.slice(qIdx + 1) : "");
+      return { items: getTemplatesList(params.get("lang") || document.documentElement.lang || "ar") };
+    }
+    if (path === "/api/workbook/load-template" && method === "POST") {
+      return loadTemplate(body.template_id, body.lang || document.documentElement.lang || "ar");
+    }
 
     if (path === "/api/workbook/upload" && body instanceof FormData) {
       const file = body.get("file");
@@ -933,5 +1004,5 @@ window.BrowserWorkbookEngine = (function () {
     throw new Error(`Unsupported browser-mode endpoint: ${path}`);
   }
 
-  return { DEMO_SHEETS, handleApi, triggerExport };
+  return { DEMO_SHEETS, getTemplatesList, handleApi, triggerExport, triggerTemplateExport };
 })();

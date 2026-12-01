@@ -104,6 +104,12 @@
           </span>
           <span class="nav-label" data-i18n="navOverview">نظرة عامة على الملف</span>
         </button>
+        <button id="navTemplatesBtn" class="nav-item" type="button">
+          <span class="nav-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="3" y1="10" x2="21" y2="10"/><line x1="9" y1="20" x2="9" y2="10"/></svg>
+          </span>
+          <span class="nav-label" data-i18n="navTemplates">قوالب فارغة جاهزة</span>
+        </button>
       </div>
 
       <div class="sidebar-section sheets-section">
@@ -243,7 +249,11 @@
             <div class="hero-secondary-actions">
               <button id="loadDemoBtn" class="btn btn-secondary">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
-                <span data-i18n="tryDemoBtn">تجربة ملف عملي جاهز (4 شيتات)</span>
+                <span data-i18n="tryDemoBtn">تجربة منظومة أعمال متكاملة (7 شيتات • +260 سجل)</span>
+              </button>
+              <button id="heroTemplatesBtn" type="button" class="btn btn-secondary">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="3" y1="10" x2="21" y2="10"/><line x1="9" y1="20" x2="9" y2="10"/></svg>
+                <span data-i18n="heroTemplatesBtn">قوالب فارغة جاهزة (8 مجالات)</span>
               </button>
               <label class="btn btn-ghost upload-trigger">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
@@ -260,6 +270,18 @@
               <div class="recent-header" data-i18n="recentLinks">الروابط المستخدمة مؤخراً</div>
               <div id="recentLinksList" class="recent-list"></div>
             </div>
+          </div>
+
+          <!-- Ready Zero-Data Excel Templates Gallery -->
+          <div id="templatesGallerySection" class="templates-section">
+            <div class="templates-header">
+              <div>
+                <span class="templates-eyebrow" data-i18n="templatesEyebrow">📋 قوالب إكسل بدون بيانات (جاهزة للتعبئة)</span>
+                <h2 class="templates-title" data-i18n="templatesTitle">قوالب إكسل فارغة وجاهزة لمختلف المجالات والاستخدامات</h2>
+                <p class="templates-subtitle" data-i18n="templatesSubtitle">اختر القالب المناسب لعملك أو حياتك اليومية — شيتات متعددة منظمة بأعمدتها الكاملة بدون بيانات مسبقة، ابدأ بتعبئتها هنا فوراً أو حمّلها كملف Excel (.xlsx) جاهز.</p>
+              </div>
+            </div>
+            <div id="templatesGrid" class="templates-grid"></div>
           </div>
 
           <div class="features-grid">
@@ -654,6 +676,7 @@
   <script src="./js/i18n.js"></script>
   <script src="./js/charts.js"></script>
   <script src="./js/demo_data.js"></script>
+  <script src="./js/templates_data.js"></script>
   <script src="./js/browser_engine.js"></script>
   <script src="./js/app.js"></script>
 </body>

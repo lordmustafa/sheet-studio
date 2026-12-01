@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 from backend.excel_fetcher import ExcelFetchError, fetch_excel_from_url
 from backend.ms_graph import MicrosoftGraphManager
 from backend.sample_workbook import generate_sample_workbook_bytes
+from backend.templates_catalog import generate_template_xlsx_bytes, get_templates_list
 from backend.workbook_store import WorkbookStore
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
@@ -42,6 +43,11 @@ graph_manager = MicrosoftGraphManager()
 
 class LoadUrlRequest(BaseModel):
     url: str
+
+
+class LoadTemplateRequest(BaseModel):
+    template_id: str
+    lang: str = "ar"
 
 
 class QuerySheetRequest(BaseModel):
@@ -291,6 +297,26 @@ async def load_demo_workbook() -> dict[str, Any]:
         filename="منظومة_الأعمال_المتكاملة_7_شيتات.xlsx",
         source_url=None,
         provider="demo",
+    )
+
+
+@app.get("/api/templates")
+async def list_templates(lang: str = "ar") -> dict[str, Any]:
+    return {"items": get_templates_list(lang)}
+
+
+@app.post("/api/workbook/load-template")
+async def load_template_workbook(req: LoadTemplateRequest) -> dict[str, Any]:
+    try:
+        data, filename = generate_template_xlsx_bytes(req.template_id, req.lang)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    return store.load_workbook(
+        data=data,
+        file_format="xlsx",
+        filename=filename,
+        source_url=None,
+        provider="template",
     )
 
 
@@ -610,6 +636,19 @@ async def export_workbook() -> Response:
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/export/template/{template_id}")
+async def export_blank_template(template_id: str, lang: str = "ar") -> Response:
+    try:
+        content, filename = generate_template_xlsx_bytes(template_id, lang)
+        return Response(
+            content=content,
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={"Content-Disposition": _content_disposition(filename)},
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
 
 
 @app.get("/api/export/sheet/{fmt}/{sheet_name}")

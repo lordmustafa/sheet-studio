@@ -33,6 +33,7 @@ Managing multi-sheet Excel workbooks across **OneDrive**, **SharePoint**, and lo
 | **Smart `FILTER` to New Sheet** (`AND/OR`, `between`, `in_list`, custom sort) | ✅ | ✅ |
 | **Cross-Sheet Bank/Invoice Reconciliation (`Compare & Diff`)** | ✅ | ✅ |
 | **Conditional Cross-Sheet Rollup (`SUMIFS / COUNTIFS` Wizard)** & Split/Combine | ✅ | ✅ |
+| **8 Ready Zero-Data Excel Templates** (Expenses, Sales CRM, Inventory, HR, Projects, Clinic, Real Estate, Education) | ✅ (+ 1-click `.xlsx` download) | ✅ (Creates blank sheets in Excel!) |
 | **Jump to Row in Excel** (`↗` highlight exact row) | — | ✅ |
 | **Computed Formula Columns** (`[Qty] * [Unit Price]`) | ✅ | ✅ (Writes native `=F2*G2` formulas!) |
 | **Advanced Multi-Condition Filters, Search & Smart Sort** | ✅ | ✅ |
@@ -102,9 +103,10 @@ sheet-studio/
 │   ├── main.py                   # FastAPI REST API + static SPA & Office Add-in routes
 │   ├── excel_fetcher.py          # OneDrive, SharePoint, MS Graph & Google Sheets link resolver
 │   ├── workbook_store.py         # Multi-sheet CRUD, AST formula engine, analytics, pivot & XLSX export
+│   ├── templates_catalog.py      # 8 bilingual (AR/EN) zero-data multi-sheet Excel templates
 │   ├── ms_graph.py               # Optional Microsoft Graph Device-Code & Bearer auth + cloud push
 │   ├── certs.py                  # Auto-generated SAN localhost HTTPS certificates for Excel Add-in
-│   └── sample_workbook.py        # 4-sheet business demo workbook generator
+│   └── sample_workbook.py        # 7-sheet enterprise relational demo workbook generator
 ├── frontend/
 │   ├── index.html                # Full Web/Desktop Studio (SEO, OpenGraph, JSON-LD, PWA, Drag & Drop)
 │   ├── addin.html                # Microsoft Excel Taskpane Add-in UI (Office.js)

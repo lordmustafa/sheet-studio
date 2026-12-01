@@ -78,9 +78,12 @@
       <section id="addinOverviewSection" class="hidden" style="display:flex;flex-direction:column;gap:12px;">
         <div id="addinOverviewKpis" class="addin-kpi-grid"></div>
         <div class="addin-card-compact">
-          <div style="display:flex;align-items:center;justify-content:space-between;">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;">
             <h3 data-addin-i18n="allSheets">كل شيتات الملف المفتوح</h3>
-            <button id="overviewNewSheetBtn" class="btn btn-primary btn-sm" style="height:28px;font-size:11.5px;" data-addin-i18n="newSheetBtn">+ شيت جديد</button>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              <button id="overviewTemplatesBtn" class="btn btn-secondary btn-sm" style="height:28px;font-size:11.5px;" data-addin-i18n="templatesBtn">📋 قوالب جاهزة</button>
+              <button id="overviewNewSheetBtn" class="btn btn-primary btn-sm" style="height:28px;font-size:11.5px;" data-addin-i18n="newSheetBtn">+ شيت جديد</button>
+            </div>
           </div>
           <div id="addinOverviewCards" style="display:flex;flex-direction:column;gap:8px;"></div>
         </div>
@@ -294,6 +297,7 @@
 
   <script src="./js/charts.js"></script>
   <script src="./js/demo_data.js"></script>
+  <script src="./js/templates_data.js"></script>
   <script src="./js/browser_engine.js"></script>
   <script src="./js/office_adapter.js"></script>
 </body>

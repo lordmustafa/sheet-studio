@@ -318,12 +318,73 @@ class SheetStudioTests(unittest.TestCase):
             "/SheetStudio_Cloud_Manifest.xml",
             "/css/styles.css",
             "/js/demo_data.js",
+            "/js/templates_data.js",
             "/js/browser_engine.js",
             "/assets/og-banner.png",
             "/addin.html",
         ):
             r = self.client.get(route)
             self.assertEqual(r.status_code, 200, msg=f"Failed route: {route}")
+
+    def test_blank_templates_catalog_load_and_export(self) -> None:
+        # 1) List templates in Arabic & English
+        ar_list = self.client.get("/api/templates?lang=ar")
+        self.assertEqual(ar_list.status_code, 200)
+        items_ar = ar_list.json()["items"]
+        self.assertEqual(len(items_ar), 8)
+        ids = {t["id"] for t in items_ar}
+        self.assertIn("personal_budget", ids)
+        self.assertIn("sales_crm", ids)
+        self.assertIn("inventory_store", ids)
+        self.assertIn("hr_payroll", ids)
+
+        en_list = self.client.get("/api/templates?lang=en")
+        self.assertEqual(en_list.status_code, 200)
+        items_en = en_list.json()["items"]
+        self.assertEqual(len(items_en), 8)
+        self.assertEqual(items_en[0]["title"], "Personal Expense & Budget Tracker")
+
+        # 2) Load zero-data Personal Budget template (Arabic)
+        ld = self.client.post("/api/workbook/load-template", json={"template_id": "personal_budget", "lang": "ar"})
+        self.assertEqual(ld.status_code, 200)
+        wb_meta = ld.json()
+        self.assertEqual(wb_meta["provider"], "template")
+        self.assertEqual(wb_meta["sheet_count"], 4)
+        self.assertEqual(wb_meta["total_rows"], 0)
+        first_sh = wb_meta["sheets"][0]
+        self.assertEqual(first_sh["name"], "المصاريف اليومية")
+        self.assertEqual(first_sh["row_count"], 0)
+        self.assertIn("المبلغ", first_sh["columns"])
+
+        # Analytics & Pivot on a 0-row template must not error
+        enc_sh = quote("المصاريف اليومية")
+        self.assertEqual(self.client.get(f"/api/sheet/{enc_sh}/analytics").status_code, 200)
+        self.assertEqual(
+            self.client.post(f"/api/sheet/{enc_sh}/pivot", json={"group_by": "التصنيف", "agg": "count"}).status_code,
+            200,
+        )
+
+        # Adding a record to the blank template works seamlessly
+        add_r = self.client.post(
+            f"/api/sheet/{enc_sh}/rows",
+            json={"values": {"التاريخ": "2026-04-01", "البند / الوصف": "فواكه وخضار", "التصنيف": "طعام", "المبلغ": 25000}},
+        )
+        self.assertEqual(add_r.status_code, 200)
+        self.assertEqual(add_r.json()["workbook"]["total_rows"], 1)
+
+        # 3) Export blank template .xlsx directly (0 data rows, headers intact, RTL enabled for ar)
+        ex_ar = self.client.get("/api/export/template/sales_crm?lang=ar")
+        self.assertEqual(ex_ar.status_code, 200)
+        wb_xlsx = openpyxl.load_workbook(io.BytesIO(ex_ar.content))
+        self.assertEqual(len(wb_xlsx.sheetnames), 4)
+        ws0 = wb_xlsx[wb_xlsx.sheetnames[0]]
+        self.assertTrue(ws0.views.sheetView[0].rightToLeft)
+        self.assertEqual(ws0.max_row, 1)
+        self.assertEqual(ws0.cell(1, 1).value, "رقم الفاتورة")
+        wb_xlsx.close()
+
+        # Unknown template returns 404
+        self.assertEqual(self.client.get("/api/export/template/nonexistent").status_code, 404)
 
 
 if __name__ == "__main__":

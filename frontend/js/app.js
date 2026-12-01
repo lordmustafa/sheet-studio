@@ -157,6 +157,8 @@
       el.title = t(el.dataset.i18nTitle);
     });
 
+    renderTemplatesGallery();
+
     if (state.workbook && state.workbook.loaded) {
       renderSidebar();
       if (state.view === "overview") renderOverview();
@@ -200,7 +202,8 @@
 
   // --- Modal Helper ---
 
-  function openModal({ title, bodyHtml, footerButtons = [], onMount = null }) {
+  function openModal({ title, bodyHtml, footerButtons = [], onMount = null, wide = false }) {
+    $("modalDialog").classList.toggle("modal-wide", Boolean(wide));
     $("modalTitle").textContent = title;
     $("modalBody").innerHTML = bodyHtml;
     const footer = $("modalFooter");
@@ -219,6 +222,7 @@
 
   function closeModal() {
     $("modalBackdrop").classList.add("hidden");
+    $("modalDialog").classList.remove("modal-wide");
     $("modalBody").innerHTML = "";
     $("modalFooter").innerHTML = "";
   }
@@ -395,6 +399,124 @@
     } finally {
       setLoading(false);
     }
+  }
+
+  function getLocalizedTemplates() {
+    const loc = state.lang === "en" ? "en" : "ar";
+    const catalog = window.EXCEL_TEMPLATES_CATALOG || [];
+    return catalog.map((tpl) => {
+      const info = tpl[loc] || tpl.ar;
+      return {
+        id: tpl.id,
+        icon: tpl.icon,
+        color: tpl.color,
+        title: info.title,
+        category: info.category,
+        desc: info.desc,
+        filename: info.filename,
+        sheet_count: info.sheets.length,
+        sheets: info.sheets,
+      };
+    });
+  }
+
+  async function loadBlankTemplate(templateId, title = "") {
+    setLoading(true);
+    try {
+      const wb = await api("/api/workbook/load-template", {
+        method: "POST",
+        body: { template_id: templateId, lang: state.lang },
+      });
+      onWorkbookLoaded(wb);
+      showToast(t("templateLoadedMsg", { title: title || wb.filename, sheets: wb.sheet_count }));
+    } catch (err) {
+      showToast(err.message, "error");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  function downloadBlankTemplate(templateId) {
+    if (state.browserOnlyMode && window.BrowserWorkbookEngine) {
+      window.BrowserWorkbookEngine.triggerTemplateExport(templateId, state.lang);
+    } else {
+      window.location.href = `/api/export/template/${encodeURIComponent(templateId)}?lang=${encodeURIComponent(state.lang)}`;
+    }
+  }
+
+  function buildTemplateCardHtml(tpl) {
+    const chips = tpl.sheets
+      .map((s) => `<span class="template-sheet-chip">${escapeHtml(s.name)}</span>`)
+      .join("");
+    return `
+      <div class="template-card">
+        <div style="display:flex;flex-direction:column;gap:8px;">
+          <div class="template-card-top">
+            <span class="template-icon-badge ${escapeHtml(tpl.color)}">${tpl.icon}</span>
+            <div class="template-badges">
+              <span class="template-cat-pill">${escapeHtml(tpl.category)}</span>
+              <span class="count-pill">${escapeHtml(t("templateSheetsBadge", { count: tpl.sheet_count }))}</span>
+            </div>
+          </div>
+          <div>
+            <h3 class="template-card-title">${escapeHtml(tpl.title)}</h3>
+            <p class="template-card-desc">${escapeHtml(tpl.desc)}</p>
+          </div>
+          <div class="template-sheets-chips">${chips}</div>
+        </div>
+        <div class="template-card-actions">
+          <button type="button" class="btn btn-primary btn-sm btn-use-tpl" data-use-template="${escapeHtml(tpl.id)}" data-tpl-title="${escapeHtml(tpl.title)}">
+            ${escapeHtml(t("useTemplateBtn"))}
+          </button>
+          <button type="button" class="btn btn-secondary btn-sm" data-dl-template="${escapeHtml(tpl.id)}" title="${escapeHtml(t("downloadBlankXlsx"))}">
+            ⬇ XLSX
+          </button>
+        </div>
+      </div>
+    `;
+  }
+
+  function bindTemplateCardActions(container, onUsedCallback = null) {
+    if (!container) return;
+    container.querySelectorAll("[data-use-template]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const id = btn.dataset.useTemplate;
+        const title = btn.dataset.tplTitle || "";
+        if (onUsedCallback) onUsedCallback();
+        await loadBlankTemplate(id, title);
+      });
+    });
+    container.querySelectorAll("[data-dl-template]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        downloadBlankTemplate(btn.dataset.dlTemplate);
+      });
+    });
+  }
+
+  function renderTemplatesGallery() {
+    const grid = $("templatesGrid");
+    if (!grid) return;
+    const templates = getLocalizedTemplates();
+    grid.innerHTML = templates.map(buildTemplateCardHtml).join("");
+    bindTemplateCardActions(grid);
+  }
+
+  function openTemplatesModal() {
+    const templates = getLocalizedTemplates();
+    openModal({
+      title: t("templatesModalTitle"),
+      wide: true,
+      bodyHtml: `
+        <p class="muted-text" style="font-size:13px;">${escapeHtml(t("templatesSubtitle"))}</p>
+        <div class="templates-modal-grid">
+          ${templates.map(buildTemplateCardHtml).join("")}
+        </div>
+      `,
+      onMount: (body, close) => {
+        bindTemplateCardActions(body, close);
+      },
+      footerButtons: [{ label: t("close"), variant: "btn-ghost", onClick: (c) => c() }],
+    });
   }
 
   function onWorkbookLoaded(wb) {
@@ -634,7 +756,40 @@
   function renderOverviewRecipes() {
     const box = $("overviewRecipesBox");
     if (!box) return;
-    const html = buildDemoRecipesHtml(state.lang === "ar");
+    const ar = state.lang === "ar";
+    const wb = state.workbook;
+    if (wb && wb.provider === "template" && wb.sheets && wb.sheets.length) {
+      const firstSheet = wb.sheets[0].name;
+      box.classList.remove("hidden");
+      box.innerHTML = `
+        <div class="recipes-banner-head" style="align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;">
+          <div>
+            <h3>📋 ${ar ? "قالب فارغ جاهز للعمل — ابدأ بإدخال بياناتك أو حمّله كملف إكسل!" : "Ready Blank Template — Start Entering Data or Download .xlsx!"}</h3>
+            <span class="muted-text">${ar ? "تم تجهيز جميع الشيتات والأعمدة تلقائياً بدون بيانات مسبقة. يمكنك الإضافة فوراً من أي شيت:" : "All sheets and columns are ready with zero pre-filled rows. Jump right into your first sheet:"}</span>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button type="button" id="tplQuickAddFirstBtn" class="btn btn-primary btn-sm">
+              + ${ar ? `إضافة أول سجل في «${escapeHtml(firstSheet)}»` : `Add First Row in '${escapeHtml(firstSheet)}'`}
+            </button>
+            <button type="button" id="tplBrowseOthersBtn" class="btn btn-secondary btn-sm">
+              ${ar ? "قوالب أخرى" : "Other Templates"}
+            </button>
+          </div>
+        </div>
+      `;
+      const addFirstBtn = box.querySelector("#tplQuickAddFirstBtn");
+      if (addFirstBtn) {
+        addFirstBtn.addEventListener("click", () => {
+          openSheetPage(firstSheet, "data");
+          setTimeout(() => openRowModal(null), 120);
+        });
+      }
+      const othersBtn = box.querySelector("#tplBrowseOthersBtn");
+      if (othersBtn) othersBtn.addEventListener("click", openTemplatesModal);
+      return;
+    }
+
+    const html = buildDemoRecipesHtml(ar);
     if (!html) {
       box.classList.add("hidden");
       return;
@@ -2501,6 +2656,26 @@
     $("fileUploadInput").addEventListener("change", (e) => uploadFile(e.target.files[0]));
     $("heroFileInput").addEventListener("change", (e) => uploadFile(e.target.files[0]));
     $("loadDemoBtn").addEventListener("click", loadDemoWorkbook);
+    if ($("heroTemplatesBtn")) {
+      $("heroTemplatesBtn").addEventListener("click", () => {
+        const sec = $("templatesGallerySection");
+        if (sec) sec.scrollIntoView({ behavior: "smooth", block: "start" });
+      });
+    }
+    if ($("navTemplatesBtn")) {
+      $("navTemplatesBtn").addEventListener("click", () => {
+        if (window.innerWidth <= 900) {
+          $("sidebar").classList.add("collapsed");
+          syncSidebarBackdrop();
+        }
+        if (state.view === "welcome") {
+          const sec = $("templatesGallerySection");
+          if (sec) sec.scrollIntoView({ behavior: "smooth", block: "start" });
+        } else {
+          openTemplatesModal();
+        }
+      });
+    }
     $("msAccountBtn").addEventListener("click", openMicrosoftAccountModal);
 
     $("navOverviewBtn").addEventListener("click", () => {

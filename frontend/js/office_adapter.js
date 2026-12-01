@@ -21,6 +21,7 @@
       tabPivot: "التجميع",
       tabCharts: "الرسوم",
       allSheets: "كل شيتات الملف المفتوح",
+      templatesBtn: "📋 قوالب جاهزة",
       newSheetBtn: "+ شيت جديد",
       rowsComparison: "مقارنة السجلات بين الشيتات",
       renameSheetTip: "إعادة تسمية الشيت",
@@ -76,6 +77,7 @@
       tabPivot: "Pivot",
       tabCharts: "Charts",
       allSheets: "All Open Workbook Sheets",
+      templatesBtn: "📋 Templates",
       newSheetBtn: "+ New Sheet",
       rowsComparison: "Rows Comparison Across Sheets",
       renameSheetTip: "Rename Sheet",
@@ -1666,6 +1668,117 @@
     });
   }
 
+  async function applyAddinTemplate(templateId) {
+    const loc = state.lang === "en" ? "en" : "ar";
+    const catalog = window.EXCEL_TEMPLATES_CATALOG || [];
+    const tpl = catalog.find((t) => t.id === templateId);
+    if (!tpl) return;
+    const info = tpl[loc] || tpl.ar;
+
+    if (state.isExcelHost) {
+      setLoading(true, msg("جاري إنشاء شيتات القالب داخل Excel...", "Creating template sheets in Excel..."));
+      try {
+        await Excel.run(async (context) => {
+          const sheetsCol = context.workbook.worksheets;
+          sheetsCol.load("items/name");
+          await context.sync();
+          const taken = new Set(sheetsCol.items.map((w) => w.name.toLowerCase()));
+          let firstWs = null;
+
+          for (const sh of info.sheets) {
+            const base = String(sh.name || "Sheet").replace(/[\[\]:*?/\\]/g, "_").slice(0, 26);
+            let cand = base;
+            let k = 2;
+            while (taken.has(cand.toLowerCase())) {
+              cand = `${base}_${k++}`;
+            }
+            taken.add(cand.toLowerCase());
+            const ws = sheetsCol.add(cand);
+            if (!firstWs) firstWs = ws;
+            const rng = ws.getRangeByIndexes(0, 0, 1, sh.columns.length);
+            rng.values = [sh.columns];
+            rng.format.font.bold = true;
+            rng.format.fill.color = "#0F766E";
+            rng.format.font.color = "#FFFFFF";
+            rng.format.autofitColumns();
+          }
+          if (firstWs) firstWs.activate();
+          await context.sync();
+        });
+        await syncFromExcel(false);
+        openOverview();
+        showToast(msg(`تم إنشاء شيتات قالب «${info.title}» داخل Excel بنجاح ✓`, `Created '${info.title}' sheets inside Excel ✓`));
+      } catch (err) {
+        showToast(err.message || String(err), "error");
+      } finally {
+        setLoading(false);
+      }
+    } else {
+      state.sheets = info.sheets.map((sh) => parseGridToSheet(sh.name, [sh.columns], 0, 0));
+      state.sheetUi = {};
+      openOverview();
+      showToast(msg(`تم تجهيز قالب «${info.title}» (${info.sheets.length} شيتات فارغة)!`, `Loaded template '${info.title}' (${info.sheets.length} blank sheets)!`));
+    }
+  }
+
+  function openAddinTemplatesModal() {
+    const loc = state.lang === "en" ? "en" : "ar";
+    const catalog = window.EXCEL_TEMPLATES_CATALOG || [];
+    const cardsHtml = catalog
+      .map((tpl) => {
+        const info = tpl[loc] || tpl.ar;
+        const chips = info.sheets.map((s) => `<span class="template-sheet-chip">${esc(s.name)}</span>`).join("");
+        return `
+          <div class="template-card" style="padding:12px;gap:8px;">
+            <div class="template-card-top">
+              <span class="template-icon-badge ${esc(tpl.color)}" style="width:32px;height:32px;font-size:16px;">${tpl.icon}</span>
+              <div class="template-badges">
+                <span class="template-cat-pill">${esc(info.category)}</span>
+                <span class="count-pill">${info.sheets.length} ${msg("شيتات", "sheets")}</span>
+              </div>
+            </div>
+            <div>
+              <h4 style="font-size:13.5px;font-weight:800;margin-bottom:3px;">${esc(info.title)}</h4>
+              <p class="muted-text" style="font-size:11.5px;line-height:1.45;">${esc(info.desc)}</p>
+            </div>
+            <div class="template-sheets-chips">${chips}</div>
+            <div class="template-card-actions" style="padding-top:6px;">
+              <button type="button" class="btn btn-primary btn-sm btn-use-tpl" data-addin-use-tpl="${esc(tpl.id)}">
+                ${state.isExcelHost ? msg("إدراج الشيتات في Excel", "Insert in Excel") : msg("ابدأ الاستخدام", "Use Template")}
+              </button>
+              <button type="button" class="btn btn-secondary btn-sm" data-addin-dl-tpl="${esc(tpl.id)}" title="Download XLSX">⬇ XLSX</button>
+            </div>
+          </div>
+        `;
+      })
+      .join("");
+
+    openModal({
+      title: msg("قوالب إكسل فارغة جاهزة للعمل", "Ready Blank Excel Templates"),
+      bodyHtml: `<div style="display:flex;flex-direction:column;gap:10px;max-height:64vh;overflow-y:auto;">${cardsHtml}</div>`,
+      onMount: (body, close) => {
+        body.querySelectorAll("[data-addin-use-tpl]").forEach((btn) => {
+          btn.addEventListener("click", async () => {
+            const id = btn.dataset.addinUseTpl;
+            close();
+            await applyAddinTemplate(id);
+          });
+        });
+        body.querySelectorAll("[data-addin-dl-tpl]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const id = btn.dataset.addinDlTpl;
+            if (window.BrowserWorkbookEngine && window.BrowserWorkbookEngine.triggerTemplateExport) {
+              window.BrowserWorkbookEngine.triggerTemplateExport(id, state.lang);
+            } else {
+              window.location.href = `/api/export/template/${encodeURIComponent(id)}?lang=${encodeURIComponent(state.lang)}`;
+            }
+          });
+        });
+      },
+      buttons: [{ label: msg("إغلاق", "Close"), onClick: (c) => c() }],
+    });
+  }
+
   // --- Theme, Language & Event Binding ---
 
   function applyTheme() {
@@ -1724,6 +1837,9 @@
     );
 
     $("overviewNewSheetBtn").addEventListener("click", openCreateSheetModal);
+    if ($("overviewTemplatesBtn")) {
+      $("overviewTemplatesBtn").addEventListener("click", openAddinTemplatesModal);
+    }
 
     $("addinSearchInput").addEventListener("input", (e) => {
       const sh = getActiveSheet();
