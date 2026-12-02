@@ -64,42 +64,36 @@ window.BrowserWorkbookEngine = (function () {
     },
   ];
 
-  let sheetJsLoaded = false;
+  let sheetJsPromise;
   async function ensureSheetJS() {
     if (window.XLSX) return window.XLSX;
-    if (sheetJsLoaded) return window.XLSX;
-    await new Promise((resolve, reject) => {
-      const s = document.createElement("script");
-      s.src = "https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js";
-      s.onload = resolve;
-      s.onerror = () => reject(new Error("Could not load Excel parser library. Check your internet connection."));
-      document.head.appendChild(s);
-    });
-    sheetJsLoaded = true;
-    return window.XLSX;
+    if (!sheetJsPromise) {
+      sheetJsPromise = new Promise((resolve, reject) => {
+        const script = document.createElement("script");
+        script.src = "https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js";
+        script.onload = () => window.XLSX ? resolve(window.XLSX) : reject(new Error("Excel parser unavailable"));
+        script.onerror = () => reject(new Error("Could not load the Excel parser. Check your connection."));
+        document.head.appendChild(script);
+      }).catch(err => { sheetJsPromise = null; throw err; });
+    }
+    return sheetJsPromise;
   }
 
-  function toNum(v) {
-    if (v === null || v === undefined || typeof v === "boolean" || v === "") return null;
-    if (typeof v === "number") return Number.isFinite(v) ? v : null;
-    const rawStr = String(v).trim();
-    if (/^0\d+$/.test(rawStr)) return null;
-    const cleaned = String(v)
-      .replace(/[,٬$€£]/g, "")
-      .replace(/[٠-٩]/g, (d) => "٠١٢٣٤٥٦٧٨٩".indexOf(d))
-      .replace(/٫/g, ".")
-      .replace(/%$/, "")
-      .trim();
-    if (!cleaned) return null;
-    const n = Number(cleaned);
-    return Number.isFinite(n) ? n : null;
-  }
+  const formats = window.SheetFormat;
+  const analytics = window.BrowserAnalytics;
+  const toNum = formats.parseNumber;
+  const minimum = values => values.reduce((lo, n) => Math.min(lo, n), Infinity);
+  const maximum = values => values.reduce((hi, n) => Math.max(hi, n), -Infinity);
+  const numericType = type => ["integer", "number", "currency", "percentage"].includes(type);
+  const blank = value => value == null || String(value).trim() === "";
 
   function coerce(v) {
     if (v === null || v === undefined) return "";
     if (typeof v === "number" || typeof v === "boolean") return v;
     const s = String(v).trim();
     if (!s) return "";
+    if (s.toLowerCase() === "true") return true;
+    if (s.toLowerCase() === "false") return false;
     if (/^-?(0|[1-9]\d*)(\.\d+)?$/.test(s)) return Number(s);
     return s;
   }
@@ -113,92 +107,33 @@ window.BrowserWorkbookEngine = (function () {
     sheets: new Map(), // name -> { name, columns, rows: [{_id, values}], nextId, undo:[], redo:[] }
   };
 
-  function inferTypes(sheet) {
-    const types = {};
-    const sample = sheet.rows.slice(0, 250);
-    for (const col of sheet.columns) {
-      const nonEmpty = sample.map((r) => r.values[col]).filter((v) => v !== "" && v != null);
-      if (!nonEmpty.length) { types[col] = "text"; continue; }
-      const numCnt = nonEmpty.filter((v) => toNum(v) !== null).length;
-      const dateCnt = nonEmpty.filter((v) => /^\d{4}-\d{2}-\d{2}/.test(String(v))).length;
-      const emailCnt = nonEmpty.filter((v) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(v))).length;
-      if (numCnt / nonEmpty.length >= 0.8) types[col] = "number";
-      else if (dateCnt / nonEmpty.length >= 0.8) types[col] = "date";
-      else if (emailCnt / nonEmpty.length >= 0.8) types[col] = "email";
-      else types[col] = "text";
-    }
-    return types;
-  }
-
-  function sheetSummary(sheet) {
-    const colTypes = inferTypes(sheet);
-    const numCols = sheet.columns.filter((c) => colTypes[c] === "number");
-    const textCols = sheet.columns.filter((c) => !["number", "email"].includes(colTypes[c]));
-    let recGroup = textCols[0] || sheet.columns[0] || null;
-    for (const col of textCols) {
-      const u = new Set(sheet.rows.map((r) => String(r.values[col] ?? "").trim()).filter(Boolean)).size;
-      if (u >= 2 && u <= Math.min(15, Math.max(2, sheet.rows.length - 1))) { recGroup = col; break; }
-    }
-    const sampleValues = {};
-    const uniqueCounts = {};
-    for (const col of sheet.columns) {
-      const seen = [];
-      const seenSet = new Set();
-      for (const r of sheet.rows) {
-        const raw = r.values[col];
-        if (raw === "" || raw === null || raw === undefined) continue;
-        const sval = String(raw).trim();
-        if (!sval) continue;
-        if (!seenSet.has(sval)) {
-          seenSet.add(sval);
-          if (seen.length < 12) seen.push(sval);
-        }
-      }
-      sampleValues[col] = seen;
-      uniqueCounts[col] = seenSet.size;
-    }
-    const sampleRow = sheet.rows.length ? { ...sheet.rows[0].values } : {};
-    return {
-      name: sheet.name,
-      row_count: sheet.rows.length,
-      col_count: sheet.columns.length,
-      columns: [...sheet.columns],
-      column_types: colTypes,
-      numeric_columns: numCols,
-      recommended_group_col: recGroup,
-      recommended_value_col: numCols.length ? numCols[numCols.length - 1] : null,
-      sample_values: sampleValues,
-      unique_counts: uniqueCounts,
-      sample_row: sampleRow,
-      can_undo: sheet.undo.length > 0,
-      can_redo: sheet.redo.length > 0,
-    };
-  }
-
-  function overview() {
-    const list = Array.from(store.sheets.values()).map(sheetSummary);
-    return {
-      loaded: list.length > 0,
-      filename: store.filename,
-      source_url: store.source_url,
-      provider: store.provider,
-      loaded_at: store.loaded_at,
-      dirty: store.dirty,
-      can_push_graph: false,
-      sheet_count: list.length,
-      total_rows: list.reduce((s, x) => s + x.row_count, 0),
-      total_cells: list.reduce((s, x) => s + x.row_count * x.col_count, 0),
-      sheets: list,
-    };
+  const sheetSummary = analytics.sheetSummary;
+  const overview = () => analytics.overview(store);
+  function snapshot(sheet) {
+    return JSON.stringify({ columns: sheet.columns, rows: sheet.rows, column_formats: sheet.column_formats || {}, nextId: sheet.nextId, dashboard_payload: sheet.dashboard_payload });
   }
 
   function pushUndo(sheet) {
-    sheet.undo.push(JSON.stringify({ columns: sheet.columns, rows: sheet.rows }));
+    sheet.undo.push(snapshot(sheet));
     if (sheet.undo.length > 25) sheet.undo.shift();
     sheet.redo = [];
+    store.dirty = true;
   }
 
-  function buildSheetFromGrid(name, grid) {
+  function updateCells(sheet, columns, transform) {
+    if (columns.some(c => !sheet.columns.includes(c))) throw new Error("Column not found");
+    let changed = 0;
+    for (const row of sheet.rows) for (const col of columns) {
+      const old = row.values[col], value = transform(old);
+      if (old === value) continue;
+      if (!changed) pushUndo(sheet);
+      row.values[col] = value;
+      changed++;
+    }
+    return changed;
+  }
+
+  function buildSheetFromGrid(name, grid, formatAt) {
     const raw = (grid || []).filter((r) => Array.isArray(r));
     while (raw.length && raw[raw.length - 1].every((c) => c == null || String(c).trim() === "")) raw.pop();
     if (!raw.length) return { name, columns: ["Column 1"], rows: [], nextId: 1, undo: [], redo: [] };
@@ -212,37 +147,51 @@ window.BrowserWorkbookEngine = (function () {
       if (sc > best) { best = sc; hIdx = i; }
     }
     const hdr = raw[hIdx];
-    const width = Math.max(hdr.length, ...raw.slice(hIdx).map((r) => r.length), 1);
-    const seen = {};
+    const width = raw.slice(hIdx).reduce((w, row) => Math.max(w, row.length), 1);
+    const seen = new Set();
     const columns = [];
     for (let i = 0; i < width; i++) {
       let b = hdr[i] != null && String(hdr[i]).trim() !== "" ? String(hdr[i]).trim() : `Column ${i + 1}`;
-      if (seen[b]) { seen[b] += 1; b = `${b} (${seen[b]})`; } else seen[b] = 1;
+      const base = b;
+      for (let n = 2; seen.has(b); n++) b = base + " (" + n + ")";
+      seen.add(b);
       columns.push(b);
     }
     let nextId = 1;
-    const rows = [];
+    const rows = [], column_formats = Object.create(null);
     for (let r = hIdx + 1; r < raw.length; r++) {
       if (raw[r].every((c) => c == null || String(c).trim() === "")) continue;
-      const values = {};
+      const values = Object.create(null);
       columns.forEach((col, cIdx) => {
         const v = raw[r][cIdx];
-        values[col] = v == null ? "" : coerce(v);
+        if (formatAt && !column_formats[col] && !blank(v)) {
+          const spec = formatAt(r, cIdx, v);
+          if (spec) column_formats[col] = spec;
+        }
+        values[col] = v instanceof Date ? v.toISOString().replace(/T00:00:00.000Z$/, "").replace("T", " ").replace(/\.000Z$/, "") : v ?? "";
       });
       rows.push({ _id: nextId++, values });
     }
-    return { name, columns, rows, nextId, undo: [], redo: [] };
+    return { name, columns, rows, nextId, column_formats, undo: [], redo: [] };
   }
 
   async function parseArrayBuffer(buf, filename, sourceUrl = null, provider = "browser") {
     const XLSX = await ensureSheetJS();
-    const wb = XLSX.read(buf, { type: "array", cellDates: true });
-    store.sheets.clear();
+    const wb = XLSX.read(buf, { type: "array", cellDates: true, cellNF: true, UTC: true });
+    const imported = new Map();
+    if (!wb.SheetNames.length) throw new Error("Workbook has no worksheets");
     wb.SheetNames.forEach((sName) => {
       const ws = wb.Sheets[sName];
-      const grid = XLSX.utils.sheet_to_json(ws, { header: 1, raw: false, defval: "" });
-      store.sheets.set(sName, buildSheetFromGrid(sName, grid));
+      const grid = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: "" });
+      const name = analytics.uniqueName(sName, imported.keys());
+      const start = ws["!ref"] && XLSX.utils.decode_range(ws["!ref"]).s;
+      const formatAt = start && ((r, c, v) => {
+        const address = XLSX.utils.encode_cell({ r: r + start.r, c: c + start.c });
+        return formats.fromExcelFormat(ws[address]?.z, v);
+      });
+      imported.set(name, buildSheetFromGrid(name, grid, formatAt));
     });
+    store.sheets = imported;
     store.filename = filename;
     store.source_url = sourceUrl;
     store.provider = provider;
@@ -258,48 +207,15 @@ window.BrowserWorkbookEngine = (function () {
     return String(v).trim().toLowerCase();
   }
 
-  function uniqueSheetName(base) {
-    const clean = String(base || "Sheet").replace(/[\[\]:*?/\\]/g, "_").trim().slice(0, 28) || "Sheet";
-    let cand = clean;
-    let i = 2;
-    while (store.sheets.has(cand)) cand = `${clean.slice(0, 24)}_${i++}`;
-    return cand;
-  }
+  const uniqueSheetName = base => analytics.uniqueName(base, store.sheets.keys());
+  const matchSingleFilter = analytics.matches;
 
-  function matchSingleFilter(val, f) {
-    const s = String(val ?? "");
-    const t = String(f.value ?? "");
-    const op = f.op || "contains";
-    if (op === "empty") return !s.trim();
-    if (op === "not_empty") return Boolean(s.trim());
-    if (op === "contains") return s.toLowerCase().includes(t.toLowerCase());
-    if (op === "not_contains") return !s.toLowerCase().includes(t.toLowerCase());
-    if (op === "in_list") {
-      const items = t.split(/[,،|]/).map((x) => x.trim().toLowerCase()).filter(Boolean);
-      return !items.length || items.includes(s.trim().toLowerCase());
+  function requestedName(raw, oldName) {
+    const name = analytics.safeName(raw);
+    if (!name || [...store.sheets.keys()].some(k => k !== oldName && k.toLowerCase() === name.toLowerCase())) {
+      throw new Error("Invalid or duplicate sheet name");
     }
-    if (op === "between") {
-      const t2 = String(f.value2 ?? "");
-      const nv = toNum(s), n1 = toNum(t), n2 = toNum(t2);
-      if (nv !== null && n1 !== null && n2 !== null) {
-        return nv >= Math.min(n1, n2) && nv <= Math.max(n1, n2);
-      }
-      return s >= t && s <= t2;
-    }
-    const n1 = toNum(s), n2 = toNum(t);
-    if (op === "equals") return n1 !== null && n2 !== null ? Math.abs(n1 - n2) < 1e-9 : s.trim().toLowerCase() === t.trim().toLowerCase();
-    if (op === "not_equals") return n1 !== null && n2 !== null ? Math.abs(n1 - n2) >= 1e-9 : s.trim().toLowerCase() !== t.trim().toLowerCase();
-    if (n1 !== null && n2 !== null) {
-      if (op === "gt") return n1 > n2;
-      if (op === "gte") return n1 >= n2;
-      if (op === "lt") return n1 < n2;
-      if (op === "lte") return n1 <= n2;
-    }
-    if (op === "gt") return s > t;
-    if (op === "gte") return s >= t;
-    if (op === "lt") return s < t;
-    if (op === "lte") return s <= t;
-    return true;
+    return name;
   }
 
   function filterAndSortRows(sh, { search = "", filters = [], filter_logic = "and", sort_by = null, sort_dir = "asc" } = {}) {
@@ -317,7 +233,10 @@ window.BrowserWorkbookEngine = (function () {
     if (sort_by && sh.columns.includes(sort_by)) {
       const mul = sort_dir === "desc" ? -1 : 1;
       rows.sort((a, b) => {
-        const an = toNum(a.values[sort_by]), bn = toNum(b.values[sort_by]);
+        const av = a.values[sort_by], bv = b.values[sort_by];
+        if (blank(av) || blank(bv)) return Number(blank(av)) - Number(blank(bv));
+        const an = toNum(av), bn = toNum(bv);
+        if ((an === null) !== (bn === null)) return (an === null ? 1 : -1) * mul;
         if (an !== null && bn !== null) return (an - bn) * mul;
         return String(a.values[sort_by] ?? "").localeCompare(String(b.values[sort_by] ?? "")) * mul;
       });
@@ -402,68 +321,315 @@ window.BrowserWorkbookEngine = (function () {
     XLSX.writeFile(wb, info.filename);
   }
 
-  function evalFormula(formula, rowValues, columns) {
-    let expr = formula.trim().replace(/^=/, "");
-    expr = expr.replace(/\[([^\]]+)\]/g, (_, col) => {
-      const c = col.trim();
-      if (!columns.includes(c)) throw new Error(`Unknown column [${c}]`);
-      const n = toNum(rowValues[c]);
-      return n !== null ? String(n) : "0";
-    });
-    expr = expr
-      .replace(/\bround\s*\(/gi, "__round(")
-      .replace(/\babs\s*\(/gi, "Math.abs(")
-      .replace(/\bmin\s*\(/gi, "Math.min(")
-      .replace(/\bmax\s*\(/gi, "Math.max(");
-    if (!/^[0-9+\-*/().,_\sMathroundbsminx]+$/.test(expr)) {
-      throw new Error("Unsupported formula characters");
+  // Tokenize once per calculated column. The parser only produces arithmetic operations.
+  function compileFormula(formula, columns) {
+    const source = String(formula).trim().replace(/^=/, "").trim();
+    const tokens = source.match(/\[[^\]]+\]|(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?|[a-z]+|\*\*|\/\/|[^\s]/gi) || [];
+    if (tokens.length > 1024) throw new Error("Formula too long");
+    let pos = 0;
+    const take = token => tokens[pos] === token && (++pos > 0);
+    const expect = token => { if (!take(token)) throw new Error("Expected " + token); };
+    function atom() {
+      if (take("(")) { const result = expression(); expect(")"); return result; }
+      const token = tokens[pos++];
+      if (!token) throw new Error("Expected a value");
+      if (/^[\d.]/.test(token) && Number.isFinite(Number(token))) return () => Number(token);
+      if (token.startsWith("[")) {
+        const column = token.slice(1, -1).trim();
+        if (!columns.includes(column)) throw new Error("Unknown column: " + column);
+        return values => toNum(values[column]) ?? 0;
+      }
+      const name = token.toLowerCase();
+      if (!["abs", "round", "min", "max"].includes(name)) throw new Error("Unsupported formula token: " + token);
+      expect("(");
+      const args = [expression()];
+      while (take(",")) args.push(expression());
+      expect(")");
+      if ((name === "abs" && args.length !== 1) || (name === "round" && args.length > 2)) throw new Error("Wrong argument count");
+      return values => {
+        const ns = args.map(arg => arg(values));
+        if (name === "abs") return Math.abs(ns[0]);
+        if (name === "min") return minimum(ns);
+        if (name === "max") return maximum(ns);
+        const scale = 10 ** Math.max(-308, Math.min(308, Math.trunc(ns[1] || 0)));
+        const n = ns[0] * scale, lo = Math.floor(n);
+        return (n - lo === .5 ? lo + Math.abs(lo % 2) : Math.round(n)) / scale;
+      };
     }
-    const fn = new Function(
-      "__round",
-      `"use strict"; return (${expr});`
-    );
-    const res = fn((v, d = 0) => {
-      const factor = Math.pow(10, Math.max(0, Math.trunc(Number(d) || 0)));
-      return Math.round(Number(v) * factor) / factor;
-    });
-    return Number.isFinite(res) ? Number(res.toFixed(4)) : 0;
+    function unary() {
+      if (take("-")) { const v = unary(); return r => -v(r); }
+      if (take("+")) return unary();
+      const left = atom();
+      if (!take("**")) return left;
+      const right = unary();
+      return r => { const exp = right(r); return Math.abs(exp) <= 12 ? left(r) ** exp : 0; };
+    }
+    function product() {
+      let result = unary();
+      while (["*", "/", "//", "%"].includes(tokens[pos])) {
+        const op = tokens[pos++], left = result, right = unary();
+        result = r => {
+          const a = left(r), b = right(r);
+          if (op === "*") return a * b;
+          if (!b) return 0;
+          if (op === "/") return a / b;
+          return op === "//" ? Math.floor(a / b) : a - b * Math.floor(a / b);
+        };
+      }
+      return result;
+    }
+    function expression() {
+      let result = product();
+      while (tokens[pos] === "+" || tokens[pos] === "-") {
+        const op = tokens[pos++], left = result, right = product();
+        result = r => op === "+" ? left(r) + right(r) : left(r) - right(r);
+      }
+      return result;
+    }
+    const compiled = expression();
+    if (pos !== tokens.length) throw new Error("Unexpected formula token");
+    return row => { const n = compiled(row); return Number.isFinite(n) ? Number(n.toFixed(4)) : ""; };
   }
 
-  async function triggerExport(fmt, sheetName = null) {
-    const XLSX = await ensureSheetJS();
-    if (!sheetName) {
-      const wb = XLSX.utils.book_new();
-      for (const sh of store.sheets.values()) {
-        const aoa = [sh.columns, ...sh.rows.map((r) => sh.columns.map((c) => r.values[c] ?? ""))];
-        XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa), sh.name.slice(0, 31));
+  function writeWorksheet(XLSX, wb, sheet) {
+    const grid = [sheet.columns];
+    for (const { values } of sheet.rows) grid.push(sheet.columns.map(c => {
+      const value = values[c] ?? "", spec = sheet.column_formats?.[c];
+      if (!spec || value === "") return value;
+      const result = formats.coerceValue(value, spec);
+      if (!result.ok) return value;
+      if (spec.type === "date" || spec.type === "datetime") {
+        const iso = result.value.replace(" ", "T");
+        const ms = Date.parse(iso.includes("T") ? iso + "Z" : iso + "T00:00:00Z");
+        const serial = ms / 86400000 + 25569;
+        return serial < 61 ? serial - 1 : serial;
       }
-      XLSX.writeFile(wb, `${(store.filename || "workbook").replace(/\.[^.]+$/, "")}_updated.xlsx`);
+      return result.value;
+    }));
+    const ws = XLSX.utils.aoa_to_sheet(grid);
+    ws["!cols"] = sheet.columns.map((col, c) => {
+      const spec = sheet.column_formats?.[col], code = spec && formats.getExcelNumFmt(spec);
+      let width = col.length;
+      for (let r = 1; r < grid.length; r++) {
+        if (code) {
+          const cell = ws[XLSX.utils.encode_cell({ c, r })];
+          if (cell) cell.z = code;
+        }
+        width = Math.max(width, String(sheet.rows[r - 1].values[col] ?? "").length);
+      }
+      return { wch: Math.min(60, Math.max(12, width + 3)) };
+    });
+    XLSX.utils.book_append_sheet(wb, ws, analytics.uniqueName(sheet.name, wb.SheetNames));
+  }
+
+  // SheetJS writes the worksheet cells. Add standard OOXML chart and drawing parts
+  // to its finished XLSX package, keeping chart series linked to editable source cells.
+  const officeNS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+  const drawingNS = "http://schemas.openxmlformats.org/drawingml/2006/";
+  const packageNS = "http://schemas.openxmlformats.org/package/2006/relationships";
+  const xml = value => String(value ?? "").replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, "")
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  const rels = entries => '<Relationships xmlns="' + packageNS + '">' + entries.map(([id, kind, target]) =>
+    '<Relationship Id="' + id + '" Type="' + officeNS + '/' + kind + '" Target="' + target + '"/>').join("") + '</Relationships>';
+
+  function dashboardLayout(XLSX, wb, name, payload) {
+    const ws = wb.Sheets[name], data = payload.snapshot, lang = payload.lang;
+    const crossTitles = { rows_by_sheet: ["السجلات حسب الورقة", "Rows by sheet"], completeness_by_sheet: ["الاكتمال", "Completeness"],
+      primary_totals_by_sheet: ["إجمالي المقياس الرئيسي", "Primary totals"], health_radar: ["تقييم الصحة", "Health breakdown"] };
+    const charts = Array.isArray(data.charts) ? data.charts : Object.entries(data.charts).map(([key, items]) => ({
+      type: key === "health_radar" ? "radar" : "bar", items,
+      title: crossTitles[key]?.[lang === "ar" ? 0 : 1] || key,
+    }));
+    const headerRows = [0], tables = [], originCol = 6;
+    let row = 2;
+    XLSX.utils.sheet_add_aoa(ws, [[payload.title]], { origin: { r: 0, c: originCol } });
+    for (const chart of charts) {
+      const title = chart["title_" + lang] || chart.title || chart.type;
+      let table;
+      if (chart.type === "scatter") table = [[chart.x_label, chart.y_label], ...chart.points.map(p => [p.x, p.y])];
+      else if (chart.series?.length) table = [[chart.x_col, ...chart.series.map(s => s.name)],
+        ...chart.labels.map((label, i) => [label, ...chart.series.map(s => s.values[i] ?? 0)])];
+      else table = [[chart.x_col || (lang === "ar" ? "الفئة" : "Category"), chart.y_col || (lang === "ar" ? "القيمة" : "Value")],
+        ...chart.items.map(item => [item.label, item.value])];
+      if (table.length < 2) continue;
+      XLSX.utils.sheet_add_aoa(ws, [[title], ...table], { origin: { r: row, c: originCol } });
+      const header = row + 1, end = header + table.length - 1;
+      headerRows.push(row, header);
+      tables.push({ type: chart.type, title, header, end, col: originCol, columns: table[0], anchorRow: row });
+      for (let c = originCol; c < originCol + table[0].length; c++) ws["!cols"][c] = { wch: 22 };
+      row += Math.max(table.length + 3, 18);
+    }
+    return { name, headerRows, tables };
+  }
+
+  function chartXml(XLSX, name, table) {
+    const { type, title, header, end, col, columns } = table;
+    const sheet = "'" + name.replace(/'/g, "''") + "'!";
+    const ref = (c, first, last) => {
+      const letter = XLSX.utils.encode_col(c);
+      return xml(sheet + "$" + letter + "$" + (first + 1) + (last !== undefined ? ":$" + letter + "$" + (last + 1) : ""));
+    };
+    const scatter = type === "scatter", circular = type === "pie" || type === "donut", horizontal = type === "hbar" || type === "funnel";
+    const kinds = { scatter: "scatter", radar: "radar", pie: "pie", donut: "doughnut", line: "line", area: "area" };
+    const kind = kinds[type] || "bar";
+    const element = (key, val) => '<c:' + key + ' val="' + val + '"/>';
+    let body = "";
+    if (kind === "bar") body += element("barDir", horizontal ? "bar" : "col") + element("grouping", type === "stacked_bar" ? "stacked" : "clustered");
+    else if (scatter) body += element("scatterStyle", "marker");
+    else if (kind === "radar") body += element("radarStyle", "marker");
+    else if (!circular) body += element("grouping", "standard");
+    if (circular) body += element("varyColors", 1);
+    const source = (role, refType, formula) => '<c:' + role + '><c:' + refType + 'Ref><c:f>' + formula + '</c:f></c:' + refType + 'Ref></c:' + role + '>';
+    for (let i = 1; i < columns.length; i++) {
+      body += '<c:ser>' + element("idx", i - 1) + element("order", i - 1) + source("tx", "str", ref(col + i, header)) +
+        source(scatter ? "xVal" : "cat", scatter ? "num" : "str", ref(col, header + 1, end)) +
+        source(scatter ? "yVal" : "val", "num", ref(col + i, header + 1, end)) + '</c:ser>';
+    }
+    if (kind === "doughnut") body += element("holeSize", 58);
+    if (kind === "bar" && type === "stacked_bar") body += element("overlap", 100);
+    if (!circular) body += element("axId", 1) + element("axId", 2);
+    const axis = (axisType, id, pos, cross) => '<c:' + axisType + '>' + element("axId", id) +
+      '<c:scaling>' + element("orientation", "minMax") + '</c:scaling>' + element("axPos", pos) +
+      element("crossAx", cross) + element("crosses", "autoZero") + '</c:' + axisType + '>';
+    const axes = circular ? "" : axis(scatter ? "valAx" : "catAx", 1, horizontal ? "l" : "b", 2) + axis("valAx", 2, horizontal ? "b" : "l", 1);
+    return '<c:chartSpace xmlns:c="' + drawingNS + 'chart" xmlns:a="' + drawingNS + 'main"><c:chart><c:title><c:tx><c:rich>' +
+      '<a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>' + xml(title) + '</a:t></a:r></a:p></c:rich></c:tx></c:title>' +
+      '<c:plotArea><c:layout/><c:' + kind + 'Chart>' + body + '</c:' + kind + 'Chart>' + axes + '</c:plotArea>' +
+      (columns.length > 2 || circular ? '<c:legend><c:legendPos val="r"/><c:layout/></c:legend>' : "") +
+      element("plotVisOnly", 1) + '</c:chart></c:chartSpace>';
+  }
+
+  function chartAnchor(id, col, row, title) {
+    return '<xdr:oneCellAnchor><xdr:from><xdr:col>' + col + '</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>' + row +
+      '</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:ext cx="4572000" cy="2667000"/><xdr:graphicFrame macro="">' +
+      '<xdr:nvGraphicFramePr><xdr:cNvPr id="' + id + '" name="' + xml(title) + '"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr>' +
+      '<xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm><a:graphic><a:graphicData uri="' + drawingNS +
+      'chart"><c:chart xmlns:c="' + drawingNS + 'chart" xmlns:r="' + officeNS + '" r:id="rId' + id +
+      '"/></a:graphicData></a:graphic></xdr:graphicFrame><xdr:clientData/></xdr:oneCellAnchor>';
+  }
+
+  function writeDashboardPackage(XLSX, wb, dashboards) {
+    const cfb = XLSX.CFB;
+    const archive = cfb.read(new Uint8Array(XLSX.write(wb, { type: "array", bookType: "xlsx" })), { type: "buffer" });
+    const encoder = new TextEncoder(), decoder = new TextDecoder();
+    const get = path => decoder.decode(new Uint8Array(cfb.find(archive, "/" + path).content));
+    const put = (path, value) => cfb.utils.cfb_add(archive, path, encoder.encode(value));
+    let types = get("[Content_Types].xml"), styles = get("xl/styles.xml");
+    const override = (path, suffix) => {
+      types = types.replace("</Types>", '<Override PartName="/' + path + '" ContentType="application/vnd.openxmlformats-officedocument.' + suffix + '+xml"/></Types>');
+    };
+    function appendStyle(tag, entry) {
+      let index;
+      styles = styles.replace(new RegExp("<" + tag + String.raw`\b([^>]*?)count="(\d+)"([^>]*)>([\s\S]*?)</` + tag + ">"), (_, before, count, after, body) => {
+        index = Number(count);
+        return "<" + tag + before + 'count="' + (index + 1) + '"' + after + ">" + body + entry + "</" + tag + ">";
+      });
+      return index;
+    }
+    const font = appendStyle("fonts", '<font><b/><sz val="12"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>');
+    const fill = appendStyle("fills", '<fill><patternFill patternType="solid"><fgColor rgb="FF176857"/><bgColor indexed="64"/></patternFill></fill>');
+    const styleId = appendStyle("cellXfs", '<xf numFmtId="0" fontId="' + font + '" fillId="' + fill + '" borderId="0" xfId="0" applyFont="1" applyFill="1"/>');
+    put("xl/styles.xml", styles);
+    let chartId = 0;
+    dashboards.forEach(({ name, headerRows, tables }, index) => {
+      const sheetId = wb.SheetNames.indexOf(name) + 1, drawId = index + 1, wsPath = "xl/worksheets/sheet" + sheetId + ".xml";
+      const drawPath = "xl/drawings/drawing" + drawId + ".xml", markers = [], bindings = [];
+      const headers = new Set(headerRows.map(r => r + 1));
+      let ws = get(wsPath).replace(/<c\b([^>]*?)\br="([A-Z]+)(\d+)"([^>]*?)>/g, (tag, pre, letter, r, post) => {
+        if (!headers.has(Number(r)) || (Number(r) !== 1 && XLSX.utils.decode_col(letter) < 6)) return tag;
+        const attrs = (pre + 'r="' + letter + r + '"' + post).replace(/\s+s="\d+"/g, "").replace(/\/\s*$/, "");
+        return '<c' + attrs + ' s="' + styleId + '"' + (tag.endsWith("/>") ? "/>" : ">");
+      });
+      tables.forEach((table, idx) => {
+        const chartPath = "xl/charts/chart" + (++chartId) + ".xml", id = idx + 1;
+        put(chartPath, chartXml(XLSX, name, table));
+        override(chartPath, "drawingml.chart");
+        bindings.push(["rId" + id, "chart", "../charts/chart" + chartId + ".xml"]);
+        markers.push(chartAnchor(id, table.col + table.columns.length + 1, table.anchorRow, table.title));
+      });
+      if (tables.length) {
+        put(drawPath, '<xdr:wsDr xmlns:xdr="' + drawingNS + 'spreadsheetDrawing" xmlns:a="' + drawingNS + 'main">' + markers.join("") + '</xdr:wsDr>');
+        override(drawPath, "drawing");
+        put("xl/drawings/_rels/drawing" + drawId + ".xml.rels", rels(bindings));
+        put("xl/worksheets/_rels/sheet" + sheetId + ".xml.rels", rels([["rIdDashboard", "drawing", "../drawings/drawing" + drawId + ".xml"]]));
+        ws = ws.replace("</worksheet>", '<drawing xmlns:r="' + officeNS + '" r:id="rIdDashboard"/></worksheet>');
+      }
+      put(wsPath, ws);
+    });
+    put("[Content_Types].xml", types);
+    const bytes = cfb.write(archive, { type: "buffer", fileType: "zip", compression: true });
+    return new Blob([new Uint8Array(bytes)], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+  }
+
+  function download(blob, filename) {
+    const link = document.createElement("a"), url = URL.createObjectURL(blob);
+    link.href = url; link.download = filename; link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 0);
+  }
+
+  function csvField(value) {
+    let s = String(value ?? "");
+    if (typeof value === "string" && (/^\s*[=+@-]/.test(s) || /^[\t\r\n]/.test(s))) s = "'" + s;
+    return '"' + s.replace(/"/g, '""') + '"';
+  }
+  async function triggerExport(fmt, sheetName = null) {
+    const sheet = sheetName && store.sheets.get(sheetName);
+    if (sheetName && !sheet) throw new Error("Sheet not found");
+    if (fmt === "xlsx") {
+      const XLSX = await ensureSheetJS(), wb = XLSX.utils.book_new();
+      wb.Workbook = { Views: [{ RTL: document.documentElement.dir === "rtl" || document.documentElement.lang === "ar" }] };
+      const dashboards = [];
+      for (const sh of sheet ? [sheet] : store.sheets.values()) {
+        writeWorksheet(XLSX, wb, sh);
+        if (sh.is_dashboard && sh.dashboard_payload) dashboards.push(dashboardLayout(XLSX, wb, wb.SheetNames.at(-1), sh.dashboard_payload));
+      }
+      const filename = sheet ? sheet.name + ".xlsx" : (store.filename || "workbook").replace(/\.[^.]+$/, "") + "_updated.xlsx";
+      if (dashboards.length) download(writeDashboardPackage(XLSX, wb, dashboards), filename);
+      else XLSX.writeFile(wb, filename);
       return;
     }
-    const sh = store.sheets.get(sheetName);
-    if (!sh) return;
-    if (fmt === "xlsx") {
-      const wb = XLSX.utils.book_new();
-      const aoa = [sh.columns, ...sh.rows.map((r) => sh.columns.map((c) => r.values[c] ?? ""))];
-      XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa), sh.name.slice(0, 31));
-      XLSX.writeFile(wb, `${sh.name}.xlsx`);
-    } else if (fmt === "csv") {
-      const lines = [
-        sh.columns.join(","),
-        ...sh.rows.map((r) => sh.columns.map((c) => `"${String(r.values[c] ?? "").replace(/"/g, '""')}"`).join(",")),
-      ];
-      const blob = new Blob(["\uFEFF" + lines.join("\n")], { type: "text/csv;charset=utf-8;" });
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(blob);
-      a.download = `${sh.name}.csv`;
-      a.click();
-    } else if (fmt === "json") {
-      const blob = new Blob([JSON.stringify(sh.rows.map((r) => r.values), null, 2)], { type: "application/json" });
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(blob);
-      a.download = `${sh.name}.json`;
-      a.click();
+    if (!sheet) throw new Error("Choose a sheet to export");
+    let blob;
+    if (fmt === "csv") {
+      const lines = [sheet.columns.map(csvField).join(",")];
+      for (const row of sheet.rows) lines.push(sheet.columns.map(c => csvField(row.values[c])).join(","));
+      blob = new Blob(["\uFEFF" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
+    } else if (fmt === "json") blob = new Blob([JSON.stringify(sheet.rows.map(r => r.values), null, 2)], { type: "application/json" });
+    else throw new Error("Unsupported export format");
+    download(blob, sheet.name + "." + fmt);
+  }
+
+  function formatColumns(sh, body) {
+    const requests = body.columns || [body];
+    if (!requests.length) throw new Error("Select at least one column");
+    const plans = requests.map(req => {
+      if (!sh.columns.includes(req.column)) throw new Error("Column not found");
+      const spec = formats.normalize(req.format);
+      let converted = 0, failed = 0;
+      const values = sh.rows.map(row => {
+        const raw = row.values[req.column];
+        const r = formats.coerceValue(raw, spec);
+        if (!r.ok && req.convert_values !== false) failed++;
+        if (req.convert_values === false || blank(raw)) return raw;
+        if (r.ok) { converted++; return r.value; }
+        if (["blank", "empty", "clear"].includes(req.on_error)) return "";
+        if (req.on_error === "default") return formats.coerceValue(req.default_value ?? "", spec).value;
+        return raw;
+      });
+      if (spec.type === "percentage" && req.convert_values !== false) spec.percent_scale = "fraction";
+      return { column: req.column, format: spec, values, converted, failed };
+    });
+    const changed = plans.some(plan => JSON.stringify(sh.column_formats?.[plan.column]) !== JSON.stringify(plan.format) ||
+      plan.values.some((v, i) => v !== sh.rows[i].values[plan.column]));
+    if (changed) pushUndo(sh);
+    sh.column_formats = Object.assign(Object.create(null), sh.column_formats);
+    let converted_count = 0, failed_count = 0;
+    for (const plan of plans) {
+      sh.column_formats[plan.column] = plan.format;
+      sh.rows.forEach((r, i) => { r.values[plan.column] = plan.values[i]; });
+      converted_count += plan.converted; failed_count += plan.failed;
     }
+    return { column: plans[0].column, format: plans[0].format, converted_count, failed_count, sheet: sheetSummary(sh), workbook: overview() };
   }
 
   // Handle virtual REST API calls in pure browser mode
@@ -475,6 +641,16 @@ window.BrowserWorkbookEngine = (function () {
         ? JSON.parse(options.body)
         : options.body || {};
 
+    if (path === "/api/workbook/cross-analytics" && ["GET", "POST"].includes(method)) return analytics.computeCrossAnalytics(store, body);
+    if (path === "/api/dashboards/save-as-sheet" && method === "POST") return analytics.saveDashboardAsSheet(store, body);
+    if (path === "/api/workbook/refresh" && method === "POST") {
+      return store.source_url ? handleApi("/api/workbook/load-url", { method, body: { url: store.source_url } }) : overview();
+    }
+    if (path === "/api/history/delete" && method === "POST") {
+      const items = JSON.parse(localStorage.getItem("ep_browser_history") || "[]").filter(item => item.url !== body.url);
+      localStorage.setItem("ep_browser_history", JSON.stringify(items));
+      return { items };
+    }
     if (path === "/api/workbook") return overview();
     if (path === "/api/history") return { items: JSON.parse(localStorage.getItem("ep_browser_history") || "[]") };
     if (path === "/api/auth/graph/status") return { connected: false, flow_status: "idle", msal_available: false };
@@ -517,9 +693,9 @@ window.BrowserWorkbookEngine = (function () {
     }
 
     if (path === "/api/sheets" && method === "POST") {
-      const name = (body.name || "").trim();
-      if (!name || store.sheets.has(name)) throw new Error("Invalid or duplicate sheet name");
-      const cols = (body.columns || []).length ? body.columns : ["Column 1", "Column 2"];
+      const name = requestedName(body.name);
+      const cols = body.columns?.length ? body.columns.map(c => String(c).trim()) : ["Column 1", "Column 2"];
+      if (cols.some(c => !c) || new Set(cols).size !== cols.length) throw new Error("Invalid or duplicate column name");
       store.sheets.set(name, { name, columns: cols, rows: [], nextId: 1, undo: [], redo: [] });
       store.dirty = true;
       return overview();
@@ -529,22 +705,21 @@ window.BrowserWorkbookEngine = (function () {
     if (m) {
       const oldN = decodeURIComponent(m[1]);
       const sh = store.sheets.get(oldN);
-      const newN = (body.new_name || "").trim();
+      const newN = requestedName(body.new_name, oldN);
       if (!sh || !newN) throw new Error("Invalid sheet");
       const entries = Array.from(store.sheets.entries()).map(([k, v]) => (k === oldN ? [newN, { ...v, name: newN }] : [k, v]));
       store.sheets = new Map(entries);
+      if (newN !== oldN) store.dirty = true;
       return overview();
     }
 
     m = path.match(/^\/api\/sheets\/([^/]+)\/duplicate$/);
     if (m) {
       const src = store.sheets.get(decodeURIComponent(m[1]));
+      if (!src) throw new Error("Sheet not found");
       const suffix = document.documentElement.lang === "ar" ? "(نسخة)" : "(Copy)";
-      let copyName = `${src.name} ${suffix}`;
-      let n = 2;
-      while (store.sheets.has(copyName)) {
-        copyName = `${src.name} ${suffix} ${n++}`;
-      }
+      const copyName = uniqueSheetName(src.name.slice(0, 30 - suffix.length) + " " + suffix);
+      store.dirty = true;
       store.sheets.set(copyName, JSON.parse(JSON.stringify({ ...src, name: copyName })));
       return overview();
     }
@@ -552,7 +727,8 @@ window.BrowserWorkbookEngine = (function () {
     m = path.match(/^\/api\/sheets\/([^/]+)$/);
     if (m && method === "DELETE") {
       if (store.sheets.size <= 1) throw new Error("Cannot delete last sheet");
-      store.sheets.delete(decodeURIComponent(m[1]));
+      if (!store.sheets.delete(decodeURIComponent(m[1]))) throw new Error("Sheet not found");
+      store.dirty = true;
       return overview();
     }
 
@@ -672,7 +848,7 @@ window.BrowserWorkbookEngine = (function () {
       let nextId = 1;
       for (const s of selected) {
         for (const r of s.rows) {
-          const vals = {};
+          const vals = Object.create(null);
           mergedCols.forEach((c) => (vals[c] = r.values[c] ?? ""));
           if (includeSource) vals[srcCol] = s.name;
           outRows.push({ _id: nextId++, values: vals });
@@ -696,16 +872,23 @@ window.BrowserWorkbookEngine = (function () {
       if (!sh) throw new Error("Sheet not found");
       const sub = m[2];
 
+      if (sub === "smart-dashboard" && method === "POST") return analytics.computeSmartDashboard(sh, body);
+      if (sub === "columns/format/preview" && method === "POST") {
+        if (!sh.columns.includes(body.column)) throw new Error("Column not found");
+        return formats.previewColumnFormat(sh.rows, body.column, body.format, body);
+      }
+      if (sub === "columns/format" && method === "POST") return formatColumns(sh, body);
+
       if (sub === "query") {
         const rows = filterAndSortRows(sh, body);
-        const types = inferTypes(sh);
+        const types = sheetSummary(sh).column_types;
         const filtered_totals = {};
         sh.columns.forEach((c) => {
-          if (types[c] === "number") {
+          if (numericType(types[c])) {
             const nums = rows.map((r) => toNum(r.values[c])).filter((n) => n !== null);
             if (nums.length) {
               const s = nums.reduce((a, b) => a + b, 0);
-              filtered_totals[c] = { sum: s, avg: s / nums.length, min: Math.min(...nums), max: Math.max(...nums), count: nums.length };
+              filtered_totals[c] = { sum: s, avg: s / nums.length, min: minimum(nums), max: maximum(nums), count: nums.length };
             }
           }
         });
@@ -726,7 +909,7 @@ window.BrowserWorkbookEngine = (function () {
 
       if (sub === "rows" && method === "POST") {
         pushUndo(sh);
-        const vals = {};
+        const vals = Object.create(null);
         sh.columns.forEach((c) => (vals[c] = coerce(body.values?.[c] ?? "")));
         const row = { _id: sh.nextId++, values: vals };
         sh.rows.push(row);
@@ -735,11 +918,10 @@ window.BrowserWorkbookEngine = (function () {
       }
 
       if (sub === "rows/delete") {
-        pushUndo(sh);
-        const set = new Set(body.row_ids || []);
-        sh.rows = sh.rows.filter((r) => !set.has(r._id));
-        store.dirty = true;
-        return { deleted: set.size, workbook: overview() };
+        const set = new Set(body.row_ids || []), kept = sh.rows.filter(r => !set.has(r._id));
+        const deleted = sh.rows.length - kept.length;
+        if (deleted) { pushUndo(sh); sh.rows = kept; }
+        return { deleted, workbook: overview() };
       }
 
       const rm = sub.match(/^rows\/(\d+)(?:\/(.+))?$/);
@@ -748,16 +930,18 @@ window.BrowserWorkbookEngine = (function () {
         const action = rm[2];
         const idx = sh.rows.findIndex((r) => r._id === id);
         if (idx < 0) throw new Error("Row not found");
-        pushUndo(sh);
-        if (!action && method === "PUT") {
-          sh.columns.forEach((c) => { if (c in body.values) sh.rows[idx].values[c] = coerce(body.values[c]); });
-          return { row: sh.rows[idx] };
-        }
-        if (action === "cell") {
-          sh.rows[idx].values[body.column] = coerce(body.value);
+        if ((!action && method === "PUT") || action === "cell") {
+          if (action && !sh.columns.includes(body.column)) throw new Error("Column not found");
+          const input = action ? { [body.column]: body.value } : body.values || {};
+          const values = Object.fromEntries(sh.columns.filter(c => Object.hasOwn(input, c)).map(c => [c, coerce(input[c])]));
+          if (Object.entries(values).some(([c, v]) => sh.rows[idx].values[c] !== v)) {
+            pushUndo(sh);
+            sh.rows[idx].values = { ...sh.rows[idx].values, ...values };
+          }
           return { row: sh.rows[idx] };
         }
         if (action === "duplicate") {
+          pushUndo(sh);
           const clone = { _id: sh.nextId++, values: { ...sh.rows[idx].values } };
           sh.rows.splice(idx + 1, 0, clone);
           return { row: clone, workbook: overview() };
@@ -767,7 +951,8 @@ window.BrowserWorkbookEngine = (function () {
       if (sub === "columns" && method === "POST") {
         const name = (body.name || "").trim();
         if (!name || sh.columns.includes(name)) throw new Error("Invalid or existing column");
-        const computed = body.formula ? sh.rows.map((r) => evalFormula(body.formula, r.values, sh.columns)) : null;
+        const calculate = body.formula ? compileFormula(body.formula, sh.columns) : null;
+        const computed = calculate ? sh.rows.map(r => calculate(r.values)) : null;
         pushUndo(sh);
         sh.columns.push(name);
         sh.rows.forEach((r, i) => (r.values[name] = computed ? computed[i] : coerce(body.default_value ?? "")));
@@ -775,101 +960,98 @@ window.BrowserWorkbookEngine = (function () {
       }
 
       if (sub === "columns/rename") {
-        pushUndo(sh);
-        const i = sh.columns.indexOf(body.old_name);
-        if (i >= 0) {
-          sh.columns[i] = body.new_name.trim();
-          sh.rows.forEach((r) => { r.values[sh.columns[i]] = r.values[body.old_name]; delete r.values[body.old_name]; });
+        const old = body.old_name, name = String(body.new_name ?? "").trim(), index = sh.columns.indexOf(old);
+        if (index < 0 || !name || sh.columns.some(c => c !== old && c.toLowerCase() === name.toLowerCase())) throw new Error("Invalid or duplicate column name");
+        if (name !== old) {
+          pushUndo(sh);
+          sh.columns[index] = name;
+          for (const row of sh.rows) {
+            Object.defineProperty(row.values, name, { value: row.values[old], writable: true, enumerable: true, configurable: true });
+            delete row.values[old];
+          }
+          if (Object.hasOwn(sh.column_formats || {}, old)) {
+            sh.column_formats = { ...sh.column_formats, [name]: sh.column_formats[old] };
+            delete sh.column_formats[old];
+          }
         }
         return { sheet: sheetSummary(sh), workbook: overview() };
       }
 
       if (sub === "columns/delete") {
+        if (!sh.columns.includes(body.name)) throw new Error("Column not found");
         if (sh.columns.length <= 1) throw new Error("Cannot delete last column");
         pushUndo(sh);
         sh.columns = sh.columns.filter((c) => c !== body.name);
         sh.rows.forEach((r) => delete r.values[body.name]);
+        if (sh.column_formats) delete sh.column_formats[body.name];
         return { sheet: sheetSummary(sh), workbook: overview() };
       }
 
       if (sub === "tools/find-replace") {
-        pushUndo(sh);
-        const rx = new RegExp(body.find_text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi");
-        let cnt = 0;
+        if (typeof body.find_text !== "string" || !body.find_text.length) throw new Error("Find text is required");
+        const rx = new RegExp(body.find_text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), body.match_case ? "g" : "gi");
         const cols = body.column ? [body.column] : sh.columns;
-        sh.rows.forEach((r) => cols.forEach((c) => {
-          const s = String(r.values[c] ?? "");
-          if (rx.test(s)) { r.values[c] = coerce(s.replace(rx, body.replace_text)); cnt += 1; }
-        }));
-        return { replaced_cells: cnt };
+        const replaced_cells = updateCells(sh, cols, old => {
+          const text = String(old ?? ""), replaced = text.replace(rx, () => body.replace_text ?? "");
+          return replaced === text ? old : coerce(replaced);
+        });
+        return { replaced_cells };
       }
 
       if (sub === "tools/remove-duplicates") {
-        pushUndo(sh);
+        const cols = body.columns?.length ? body.columns : sh.columns;
+        if (cols.some(c => !sh.columns.includes(c))) throw new Error("Column not found");
         const seen = new Set();
-        const before = sh.rows.length;
-        sh.rows = sh.rows.filter((r) => {
-          const k = sh.columns.map((c) => String(r.values[c] ?? "").trim().toLowerCase()).join("||");
-          if (seen.has(k)) return false;
-          seen.add(k);
+        const kept = sh.rows.filter(r => {
+          const key = JSON.stringify(cols.map(c => String(r.values[c] ?? "").trim().toLowerCase()));
+          if (seen.has(key)) return false;
+          seen.add(key);
           return true;
         });
-        return { removed_rows: before - sh.rows.length, workbook: overview() };
+        const removed_rows = sh.rows.length - kept.length;
+        if (removed_rows) { pushUndo(sh); sh.rows = kept; }
+        return { removed_rows, remaining_rows: kept.length, workbook: overview() };
       }
 
       if (sub === "tools/trim") {
-        pushUndo(sh);
-        let cnt = 0;
-        sh.rows.forEach((r) => sh.columns.forEach((c) => {
-          if (typeof r.values[c] === "string") {
-            const cl = r.values[c].replace(/\s+/g, " ").trim();
-            if (cl !== r.values[c]) { r.values[c] = cl; cnt += 1; }
-          }
-        }));
-        return { cleaned_cells: cnt };
+        return { cleaned_cells: updateCells(sh, sh.columns, v => typeof v === "string" ? v.replace(/\s+/g, " ").trim() : v) };
       }
 
       if (sub === "tools/fill-empty") {
-        pushUndo(sh);
-        let cnt = 0;
-        sh.rows.forEach((r) => { if (r.values[body.column] === "" || r.values[body.column] == null) { r.values[body.column] = coerce(body.fill_value); cnt += 1; } });
-        return { filled_cells: cnt };
+        const fill = coerce(body.fill_value);
+        return { filled_cells: updateCells(sh, [body.column], v => blank(v) ? fill : v) };
       }
 
-      if (sub === "undo") {
-        if (sh.undo.length) {
-          sh.redo.push(JSON.stringify({ columns: sh.columns, rows: sh.rows }));
-          const snap = JSON.parse(sh.undo.pop());
-          sh.columns = snap.columns; sh.rows = snap.rows;
+      if (sub === "undo" || sub === "redo") {
+        const history = sh[sub], changed = history.length > 0;
+        if (changed) {
+          sh[sub === "undo" ? "redo" : "undo"].push(snapshot(sh));
+          Object.assign(sh, JSON.parse(history.pop()));
+          store.dirty = true;
         }
-        return { undone: true, sheet: sheetSummary(sh), workbook: overview() };
-      }
-
-      if (sub === "redo") {
-        if (sh.redo.length) {
-          sh.undo.push(JSON.stringify({ columns: sh.columns, rows: sh.rows }));
-          const snap = JSON.parse(sh.redo.pop());
-          sh.columns = snap.columns; sh.rows = snap.rows;
-        }
-        return { redone: true, sheet: sheetSummary(sh), workbook: overview() };
+        return { [sub === "undo" ? "undone" : "redone"]: changed, sheet: sheetSummary(sh), workbook: overview() };
       }
 
       if (sub === "analytics") {
-        const types = inferTypes(sh);
+        const types = sheetSummary(sh).column_types;
         let filled = 0;
         const kpis = [], profiles = [];
         sh.columns.forEach((c) => {
           const ne = sh.rows.map((r) => r.values[c]).filter((v) => v !== "" && v != null);
           filled += ne.length;
-          const freq = {};
+          const freq = Object.create(null);
           ne.forEach((v) => (freq[v] = (freq[v] || 0) + 1));
           const top_values = Object.entries(freq).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([value, count]) => ({ value, count }));
-          const nums = types[c] === "number" ? ne.map(toNum).filter((n) => n !== null) : [];
+          const nums = numericType(types[c]) ? ne.map(toNum).filter((n) => n !== null) : [];
           const sum = nums.length ? nums.reduce((a, b) => a + b, 0) : null;
           const avg = nums.length ? sum / nums.length : null;
-          const min = nums.length ? Math.min(...nums) : null;
-          const max = nums.length ? Math.max(...nums) : null;
-          if (sum !== null) kpis.push({ column: c, sum, avg, min, max, count: nums.length });
+          const min = nums.length ? minimum(nums) : null;
+          const max = nums.length ? maximum(nums) : null;
+          nums.sort((a, b) => a - b);
+          const mid = Math.floor(nums.length / 2);
+          const median = nums.length ? (nums[mid] + nums[Math.floor((nums.length - 1) / 2)]) / 2 : null;
+          const agg = types[c] === "percentage" || /%|٪|rate\b|percent|ratio|discount|pct|margin|هامش|خصم|نسبة|معدل/i.test(c) ? "avg" : "sum";
+          if (sum !== null) kpis.push({ column: c, sum, avg, min, max, median, count: nums.length, agg, is_rate: agg === "avg", format: sh.column_formats?.[c] || null, value: agg === "avg" ? avg : sum });
           profiles.push({
             column: c,
             type: types[c],
@@ -878,12 +1060,14 @@ window.BrowserWorkbookEngine = (function () {
             completeness_pct: sh.rows.length ? Number(((ne.length / sh.rows.length) * 100).toFixed(1)) : 0,
             unique_count: Object.keys(freq).length,
             top_values,
+            median,
             sum,
             avg,
             min,
             max,
           });
         });
+        kpis.sort((a, b) => Number(a.is_rate) - Number(b.is_rate));
         const totalCells = sh.rows.length * sh.columns.length;
         return {
           sheet_name: sh.name,
@@ -896,6 +1080,9 @@ window.BrowserWorkbookEngine = (function () {
       }
 
       if (sub === "pivot") {
+        const agg = body.agg || "count";
+        if (!sh.columns.includes(body.group_by) || !["count", "sum", "avg", "min", "max"].includes(agg) ||
+            (agg !== "count" && !sh.columns.includes(body.value_col))) throw new Error("Invalid pivot columns or aggregation");
         const groups = new Map();
         sh.rows.forEach((r) => {
           const raw = r.values[body.group_by];
@@ -903,7 +1090,7 @@ window.BrowserWorkbookEngine = (function () {
           if (!groups.has(k)) groups.set(k, { cnt: 0, nums: [] });
           const g = groups.get(k);
           g.cnt += 1;
-          if (body.agg !== "count" && body.value_col) {
+          if (agg !== "count" && body.value_col) {
             const n = toNum(r.values[body.value_col]);
             if (n !== null) g.nums.push(n);
           }
@@ -911,19 +1098,19 @@ window.BrowserWorkbookEngine = (function () {
         const items = [];
         for (const [label, g] of groups.entries()) {
           let val = g.cnt;
-          if (body.agg !== "count") {
+          if (agg !== "count") {
             val = !g.nums.length ? 0
-              : body.agg === "sum" ? g.nums.reduce((a, b) => a + b, 0)
-              : body.agg === "avg" ? g.nums.reduce((a, b) => a + b, 0) / g.nums.length
-              : body.agg === "max" ? Math.max(...g.nums) : Math.min(...g.nums);
+              : agg === "sum" ? g.nums.reduce((a, b) => a + b, 0)
+              : agg === "avg" ? g.nums.reduce((a, b) => a + b, 0) / g.nums.length
+              : agg === "max" ? maximum(g.nums) : minimum(g.nums);
           }
           items.push({ label, value: Number(val.toFixed(4)), row_count: g.cnt });
         }
         items.sort((a, b) => b.value - a.value);
-        const sliced = items.slice(0, body.limit || 25);
-        const grand = ["sum", "count"].includes(body.agg) ? sliced.reduce((s, x) => s + x.value, 0) : null;
-        sliced.forEach((it) => (it.share_pct = grand ? Number(((it.value / grand) * 100).toFixed(1)) : null));
-        return { sheet_name: sh.name, group_by: body.group_by, value_col: body.value_col, agg: body.agg, items: sliced };
+        const grand = ["sum", "count"].includes(agg) ? items.reduce((s, x) => s + x.value, 0) : null;
+        items.forEach((it) => (it.share_pct = grand ? Number(((it.value / grand) * 100).toFixed(1)) : null));
+        const sliced = body.limit === 0 ? items : items.slice(0, body.limit || 25);
+        return { grand_total: grand, total_groups: items.length, sheet_name: sh.name, group_by: body.group_by, value_col: body.value_col, agg: agg, items: sliced };
       }
 
       if (sub === "smart/lookup") {
@@ -987,7 +1174,7 @@ window.BrowserWorkbookEngine = (function () {
         const finalCols = selCols.length ? selCols : [...sh.columns];
         const createdName = uniqueSheetName(body.new_sheet_name || `تصفية_${sh.name}`);
         const outRows = matched.map((r, idx) => {
-          const vals = {};
+          const vals = Object.create(null);
           finalCols.forEach((c) => (vals[c] = r.values[c] ?? ""));
           return { _id: idx + 1, values: vals };
         });
@@ -1027,7 +1214,7 @@ window.BrowserWorkbookEngine = (function () {
           if (!nums.length) return 0;
           const v = agg === "sum" ? nums.reduce((a, b) => a + b, 0)
             : agg === "avg" ? nums.reduce((a, b) => a + b, 0) / nums.length
-            : agg === "min" ? Math.min(...nums) : Math.max(...nums);
+            : agg === "min" ? minimum(nums) : maximum(nums);
           return Number.isInteger(v) ? v : Number(v.toFixed(2));
         };
 
@@ -1050,7 +1237,7 @@ window.BrowserWorkbookEngine = (function () {
         if (body.action === "split") {
           const delim = body.delimiter !== "" ? body.delimiter : " ";
           const partsList = sh.rows.map((r) => String(r.values[body.column] ?? "").split(delim));
-          const maxP = Math.max(2, Math.min(6, Math.max(...partsList.map((p) => p.length), 2)));
+          const maxP = Math.max(2, Math.min(6, partsList.reduce((max, p) => Math.max(max, p.length), 2)));
           pushUndo(sh);
           const newCols = [];
           for (let i = 1; i <= maxP; i++) {

@@ -57,7 +57,8 @@
       optBar: "أعمدة عمودية (Bar)",
       optHBar: "أعمدة أفقية (H-Bar)",
       optLine: "خطي (Line)",
-      optDonut: "دائري (Donut)",
+      optDonut: "حلقي", optArea: "مساحي", optPie: "دائري",
+      optHistogram: "مدرج تكراري", optFunnel: "قمعي", optRadar: "راداري",
       lblXAxis: "المحور X",
       lblYAxis: "المحور Y",
       insertChartBtn: "إدراج الرسم داخل Excel",
@@ -112,8 +113,9 @@
       lblChartType: "Chart Type",
       optBar: "Vertical Bar",
       optHBar: "Horizontal Bar",
-      optLine: "Line / Area",
-      optDonut: "Donut / Pie",
+      optLine: "Line",
+      optDonut: "Donut", optArea: "Area", optPie: "Pie",
+      optHistogram: "Histogram", optFunnel: "Funnel", optRadar: "Radar",
       lblXAxis: "X-Axis",
       lblYAxis: "Y-Axis",
       insertChartBtn: "Insert Chart in Excel",
@@ -169,21 +171,7 @@
     if (text) $("loadingText").textContent = text;
   }
 
-  function toNum(val) {
-    if (val === null || val === undefined || typeof val === "boolean" || val === "") return null;
-    if (typeof val === "number") return Number.isFinite(val) ? val : null;
-    const rawStr = String(val).trim();
-    if (/^0\d+$/.test(rawStr)) return null;
-    const cleaned = String(val)
-      .replace(/[,٬$€£]/g, "")
-      .replace(/[٠-٩]/g, (d) => "٠١٢٣٤٥٦٧٨٩".indexOf(d))
-      .replace(/٫/g, ".")
-      .replace(/%$/, "")
-      .trim();
-    if (!cleaned) return null;
-    const n = Number(cleaned);
-    return Number.isFinite(n) ? n : null;
-  }
+  const toNum = window.SheetFormat.parseNumber;
 
   function coerceVal(val) {
     if (val === null || val === undefined) return "";
@@ -246,7 +234,7 @@
     }
 
     const headerRow = raw[headerRel] || [];
-    const width = Math.max(headerRow.length, ...raw.slice(headerRel).map((r) => r.length), 1);
+    const width = raw.slice(headerRel).reduce((w, r) => Math.max(w, r.length), 1);
 
     const seen = {};
     const columns = [];
@@ -322,7 +310,26 @@
 
   // --- Live Excel (Office.js) Operations ---
 
+  // Ask Excel for a known date's serial to distinguish 1900 and 1904 workbooks.
+  function readGrid(range, date1904) {
+    return range.values.map((row, r) => row.map((value, c) => {
+      if (typeof value !== "number") return value;
+      const mask = String(range.numberFormat?.[r]?.[c] || "").split(";")[0]
+        .replace(/"[^"]*"|\\.|\[[^\]]*\]|_.|\*./g, "");
+      if (!/[yd]/i.test(mask) && !/m{3,}/i.test(mask)) return value;
+      const display = range.text?.[r]?.[c];
+      if (/^\d{4}-\d{2}-\d{2}(?: \d{2}:\d{2})?$/.test(display)) return display;
+      if (!date1904 && Math.floor(value) === 60) return display || "1900-02-29";
+      const epoch = date1904 ? Date.UTC(1904, 0, 1) : Date.UTC(1899, 11, value < 60 ? 31 : 30);
+      const dt = new Date(epoch + Math.round(value * 86400000));
+      if (!Number.isFinite(dt.getTime())) return display || value;
+      return dt.toISOString().slice(0, /[hs]/i.test(mask) ? 16 : 10).replace("T", " ");
+    }));
+  }
+
+  let syncVersion = 0;
   async function syncFromExcel(keepCurrentSheet = true) {
+    const version = ++syncVersion;
     setLoading(true, msg("جاري قراءة كل شيتات Excel...", "Reading all Excel sheets..."));
     try {
       if (!state.isExcelHost) {
@@ -336,7 +343,9 @@
       await Excel.run(async (context) => {
         const sheets = context.workbook.worksheets;
         const active = sheets.getActiveWorksheet();
-        sheets.load("items/name");
+        sheets.load("items/name,items/id");
+        const dateProbe = context.workbook.functions?.date(1904, 1, 2);
+        dateProbe?.load("value");
         active.load("name");
         await context.sync();
 
@@ -344,20 +353,20 @@
 
         const ranges = sheets.items.map((ws) => {
           const ur = ws.getUsedRangeOrNullObject(true);
-          ur.load(["isNullObject", "values", "rowIndex", "columnIndex"]);
+          ur.load(["isNullObject", "values", "text", "numberFormat", "rowIndex", "columnIndex"]);
           return { ws, ur };
         });
         await context.sync();
 
         for (const { ws, ur } of ranges) {
-          if (ur.isNullObject) {
-            parsedSheets.push(parseGridToSheet(ws.name, [], 0, 0));
-          } else {
-            parsedSheets.push(parseGridToSheet(ws.name, ur.values, ur.rowIndex, ur.columnIndex));
-          }
+          const sheet = ur.isNullObject ? parseGridToSheet(ws.name, []) :
+            parseGridToSheet(ws.name, readGrid(ur, dateProbe?.value === 1), ur.rowIndex, ur.columnIndex);
+          sheet.excelId = ws.id;
+          parsedSheets.push(sheet);
         }
       });
 
+      if (version !== syncVersion) return;
       state.sheets = parsedSheets;
       renderSheetStrip();
 
@@ -371,7 +380,7 @@
     } catch (err) {
       showToast(err.message || String(err), "error", 5000);
     } finally {
-      setLoading(false);
+      if (version === syncVersion) setLoading(false);
     }
   }
 
@@ -395,6 +404,7 @@
         loadedSheets.push(parseGridToSheet(meta.name, grid, 0, 0));
       }
     }
+    if (state.isExcelHost) return;
     state.sheets = loadedSheets;
     renderSheetStrip();
     if (state.activeSheetName && state.sheets.some((s) => s.name === state.activeSheetName)) {
@@ -406,11 +416,24 @@
     }
   }
 
+  const activationTickets = new Map();
+  async function queueActivation(ctx, ws, knownId) {
+    if (!knownId) {
+      ws.load("id");
+      await ctx.sync();
+    }
+    const id = knownId || ws.id, ticket = {};
+    activationTickets.set(id, ticket);
+    // Excel may suppress the event when the requested sheet was already active.
+    setTimeout(() => { if (activationTickets.get(id) === ticket) activationTickets.delete(id); }, 3000);
+    ws.activate();
+  }
+
   async function activateExcelSheet(sheetName) {
     if (!state.isExcelHost) return;
     try {
       await Excel.run(async (context) => {
-        context.workbook.worksheets.getItem(sheetName).activate();
+        await queueActivation(context, context.workbook.worksheets.getItem(sheetName), state.sheets.find(s => s.name === sheetName)?.excelId);
         await context.sync();
       });
     } catch {
@@ -426,7 +449,7 @@
     try {
       await Excel.run(async (context) => {
         const ws = context.workbook.worksheets.getItem(sheet.name);
-        ws.activate();
+        await queueActivation(context, ws, sheet.excelId);
         const rng = ws.getRangeByIndexes(row._excelRow, sheet.startColIdx, 1, sheet.columns.length);
         rng.select();
         await context.sync();
@@ -471,7 +494,7 @@
   async function appendRowLive(sheet, newValues) {
     const rowArr = sheet.columns.map((c) => coerceVal(newValues[c]));
     const nextExcelRow = sheet.rows.length
-      ? Math.max(...sheet.rows.map((r) => r._excelRow)) + 1
+      ? sheet.rows.reduce((max, r) => Math.max(max, r._excelRow), sheet.headerRowIdx) + 1
       : sheet.headerRowIdx + 1;
 
     if (state.isExcelHost) {
@@ -574,7 +597,7 @@
         rng.format.font.bold = true;
         rng.format.fill.color = "#1E293B";
         rng.format.font.color = "#FFFFFF";
-        ws.activate();
+        await queueActivation(context, ws);
         await context.sync();
       });
       await syncFromExcel(false);
@@ -612,7 +635,7 @@
         const ws = context.workbook.worksheets.getItem(sourceName);
         const copy = ws.copy(Excel.WorksheetPositionType.after, ws);
         copy.load("name");
-        copy.activate();
+        await queueActivation(context, copy);
         await context.sync();
         copiedName = copy.name;
       });
@@ -681,7 +704,8 @@
             bar: Excel.ChartType.columnClustered,
             hbar: Excel.ChartType.barClustered,
             line: Excel.ChartType.lineMarkers,
-            donut: Excel.ChartType.doughnut,
+            donut: Excel.ChartType.doughnut, area: Excel.ChartType.area, pie: Excel.ChartType.pie,
+            histogram: Excel.ChartType.columnClustered, funnel: Excel.ChartType.funnel, radar: Excel.ChartType.radar,
           };
           const chartRange = ws.getRangeByIndexes(0, 0, allRows.length, 2);
           const chart = ws.charts.add(chartMap[includeChartType] || Excel.ChartType.columnClustered, chartRange, Excel.ChartSeriesBy.auto);
@@ -692,7 +716,7 @@
           chart.height = 300;
         }
 
-        ws.activate();
+        await queueActivation(context, ws);
         await context.sync();
       });
       await syncFromExcel(true);
@@ -790,14 +814,14 @@
         if (!g.nums.length) value = 0;
         else if (agg === "sum") value = g.nums.reduce((a, b) => a + b, 0);
         else if (agg === "avg") value = g.nums.reduce((a, b) => a + b, 0) / g.nums.length;
-        else if (agg === "max") value = Math.max(...g.nums);
-        else if (agg === "min") value = Math.min(...g.nums);
+        else if (agg === "max") value = g.nums.reduce((m, n) => Math.max(m, n), -Infinity);
+        else if (agg === "min") value = g.nums.reduce((m, n) => Math.min(m, n), Infinity);
       }
       items.push({ label, row_count: g.count, value: Number(value.toFixed(4)) });
     }
     items.sort((a, b) => b.value - a.value);
     const top = items.slice(0, 18);
-    const grand = agg === "sum" || agg === "count" ? top.reduce((s, x) => s + x.value, 0) : null;
+    const grand = agg === "sum" || agg === "count" ? items.reduce((s, x) => s + x.value, 0) : null;
     top.forEach((it) => {
       it.share_pct = grand ? Number(((it.value / grand) * 100).toFixed(1)) : null;
     });
@@ -1222,6 +1246,13 @@
     }, 20);
   }
 
+  function addinChart(sheet) {
+    const type = $("addinChartType").value, agg = $("addinChartAgg").value;
+    const x = $("addinChartX").value, y = $("addinChartY").value;
+    const spec = { type, x_col: type === "histogram" ? y : x, y_col: y, agg, limit: 18 };
+    return window.BrowserAnalytics.computeSmartDashboard(sheet, { chart_specs: [spec] }).charts[0];
+  }
+
   function renderChartsTab(sheet) {
     const xSel = $("addinChartX");
     const ySel = $("addinChartY");
@@ -1238,14 +1269,13 @@
       if (sheet.recommendedValue) ySel.value = sheet.recommendedValue;
       if (!sheet.numericColumns.length) aSel.value = "count";
     }
-    ySel.disabled = aSel.value === "count";
-
-    const items = computePivotData(sheet, xSel.value, aSel.value, ySel.value);
+    const histogram = $("addinChartType").value === "histogram";
+    xSel.disabled = histogram;
+    aSel.disabled = histogram;
+    ySel.disabled = !histogram && aSel.value === "count";
+    const chart = addinChart(sheet);
     setTimeout(() => {
-      state.activeChartInst = window.ExcelCharts.render($("addinChartCanvasBox"), {
-        type: $("addinChartType").value,
-        items,
-      });
+      state.activeChartInst = window.ExcelCharts.render($("addinChartCanvasBox"), chart);
     }, 20);
   }
 
@@ -1447,6 +1477,29 @@
     });
   }
 
+  // Queue only changed cells so unrelated formulas and native dates survive cleaning.
+  async function cleanCells(sheet, columns, transform) {
+    const changes = [];
+    for (const row of sheet.rows) {
+      for (const col of columns) {
+        const old = row.values[col], value = transform(old);
+        if (value !== old) changes.push({ row, col, value });
+      }
+    }
+    if (!changes.length) return 0;
+    if (state.isExcelHost) {
+      await Excel.run(async ctx => {
+        const ws = ctx.workbook.worksheets.getItem(sheet.name);
+        const offsets = new Map(sheet.columns.map((c, i) => [c, i + sheet.startColIdx]));
+        for (const { row, col, value } of changes) ws.getCell(row._excelRow, offsets.get(col)).values = [[value]];
+        await ctx.sync();
+      });
+    }
+    for (const { row, col, value } of changes) row.values[col] = value;
+    renderActiveSheet();
+    return changes.length;
+  }
+
   function openCleanModal(sheet) {
     const colOpts = sheet.columns.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join("");
     openModal({
@@ -1456,6 +1509,7 @@
           <h4>${msg("1. بحث واستبدال مباشر", "1. Live Find & Replace")}</h4>
           <input id="clFind" class="input" placeholder="${msg("ابحث عن...", "Find...")}" />
           <input id="clRep" class="input" placeholder="${msg("استبدل بـ...", "Replace with...")}" />
+          <label><input id="clMatchCase" type="checkbox" /> ${msg("مطابقة حالة الأحرف", "Match case")}</label>
           <button id="clRunFR" type="button" class="btn btn-primary btn-sm">${msg("تنفيذ الاستبدال في Excel", "Replace in Excel")}</button>
         </div>
         <div class="tool-section">
@@ -1475,65 +1529,39 @@
           const find = body.querySelector("#clFind").value;
           const rep = body.querySelector("#clRep").value;
           if (!find) return;
-          const rx = new RegExp(find.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi");
-          let changed = 0;
-          for (const r of sheet.rows) {
-            let dirty = false;
-            const newVals = { ...r.values };
-            for (const c of sheet.columns) {
-              const s = String(r.values[c] ?? "");
-              if (rx.test(s)) {
-                newVals[c] = s.replace(rx, rep);
-                dirty = true;
-                changed += 1;
-              }
-            }
-            if (dirty) await updateRowLive(sheet, r, newVals);
-          }
-          close();
-          showToast(msg(`تم استبدال ${changed} خلية ✓`, `Replaced ${changed} cell(s) ✓`));
+          const rx = new RegExp(find.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), body.querySelector("#clMatchCase").checked ? "g" : "gi");
+          try {
+            const changed = await cleanCells(sheet, sheet.columns, old => {
+              const text = String(old ?? ""), result = text.replace(rx, () => rep);
+              return result === text ? old : coerceVal(result);
+            });
+            close();
+            showToast(msg(`تم استبدال ${changed} خلية ✓`, `Replaced ${changed} cell(s) ✓`));
+          } catch (err) { showToast(err.message, "error"); }
         });
 
         body.querySelector("#clRunFill").addEventListener("click", async () => {
-          const col = body.querySelector("#clFillCol").value;
-          const val = body.querySelector("#clFillVal").value;
-          let changed = 0;
-          for (const r of sheet.rows) {
-            if (r.values[col] === "" || r.values[col] === null || r.values[col] === undefined) {
-              await writeCellLive(sheet, r, col, val);
-              changed += 1;
-            }
-          }
-          close();
-          showToast(msg(`تم ملء ${changed} خلية ✓`, `Filled ${changed} cell(s) ✓`));
+          const col = body.querySelector("#clFillCol").value, value = coerceVal(body.querySelector("#clFillVal").value);
+          try {
+            const changed = await cleanCells(sheet, [col], old => old == null || old === "" ? value : old);
+            close();
+            showToast(msg(`تم ملء ${changed} خلية ✓`, `Filled ${changed} cell(s) ✓`));
+          } catch (err) { showToast(err.message, "error"); }
         });
 
         body.querySelector("#clTrim").addEventListener("click", async () => {
-          let changed = 0;
-          for (const r of sheet.rows) {
-            let dirty = false;
-            const newVals = { ...r.values };
-            for (const c of sheet.columns) {
-              if (typeof r.values[c] === "string") {
-                const cleaned = r.values[c].replace(/\s+/g, " ").trim();
-                if (cleaned !== r.values[c]) {
-                  newVals[c] = cleaned;
-                  dirty = true;
-                  changed += 1;
-                }
-              }
-            }
-            if (dirty) await updateRowLive(sheet, r, newVals);
-          }
-          close();
-          showToast(msg(`تم تنظيف ${changed} خلية ✓`, `Trimmed ${changed} cell(s) ✓`));
+          try {
+            const changed = await cleanCells(sheet, sheet.columns, old => typeof old === "string" ? old.replace(/\s+/g, " ").trim() : old);
+            close();
+            showToast(msg(`تم تنظيف ${changed} خلية ✓`, `Trimmed ${changed} cell(s) ✓`));
+          } catch (err) { showToast(err.message, "error"); }
         });
 
         body.querySelector("#clDedupe").addEventListener("click", async () => {
           const seen = new Set();
           const dups = [];
           for (const r of sheet.rows) {
-            const key = sheet.columns.map((c) => String(r.values[c] ?? "").trim().toLowerCase()).join("||");
+            const key = JSON.stringify(sheet.columns.map(c => String(r.values[c] ?? "").trim().toLowerCase()));
             if (seen.has(key)) dups.push(r);
             else seen.add(key);
           }
@@ -1556,7 +1584,7 @@
       title: msg("ربط Lookup ذكي في شيت Excel جديد", "Smart Cross-Sheet Lookup into New Sheet"),
       bodyHtml: `
         <div class="form-group">
-          <label>${msg(`عمود المفتاح في (${sheet.name})`, `Match Key in (${sheet.name})`)}</label>
+          <label>${msg(`عمود المفتاح في (${esc(sheet.name)})`, `Match Key in (${esc(sheet.name)})`)}</label>
           <select id="alSrcKey" class="input">${srcOpts}</select>
         </div>
         <div class="form-group">
@@ -1702,7 +1730,7 @@
             rng.format.font.color = "#FFFFFF";
             rng.format.autofitColumns();
           }
-          if (firstWs) firstWs.activate();
+          if (firstWs) await queueActivation(context, firstWs);
           await context.sync();
         });
         await syncFromExcel(false);
@@ -1931,7 +1959,7 @@
     });
 
     ["addinPivotGroup", "addinPivotAgg", "addinPivotVal"].forEach((id) =>
-      ["change", "input"].forEach((evt) => $(id).addEventListener(evt, () => { const sh = getActiveSheet(); if (sh) renderPivotTab(sh); }))
+      $(id).addEventListener("change", () => { const sh = getActiveSheet(); if (sh) renderPivotTab(sh); })
     );
     $("addinInsertPivotBtn").addEventListener("click", () => {
       const sh = getActiveSheet();
@@ -1942,7 +1970,7 @@
     });
 
     ["addinChartType", "addinChartX", "addinChartAgg", "addinChartY"].forEach((id) =>
-      ["change", "input"].forEach((evt) => $(id).addEventListener(evt, () => { const sh = getActiveSheet(); if (sh) renderChartsTab(sh); }))
+      $(id).addEventListener("change", () => { const sh = getActiveSheet(); if (sh) renderChartsTab(sh); })
     );
     $("addinInsertChartBtn").addEventListener("click", () => {
       const sh = getActiveSheet();
@@ -1951,9 +1979,9 @@
       const agg = $("addinChartAgg").value;
       const yCol = $("addinChartY").value;
       const cType = $("addinChartType").value;
-      const items = computePivotData(sh, xCol, agg, yCol);
+      const { items } = addinChart(sh);
       const matrix = items.map((it) => [it.label, it.value]);
-      writeReportSheetToExcel(`Chart_${sh.name}`, [xCol, `${agg}(${yCol || "rows"})`], matrix, cType);
+      writeReportSheetToExcel(`Chart_${sh.name}`, cType === "histogram" ? [yCol, msg("العدد", "Count")] : [xCol, `${agg}(${yCol || "rows"})`], matrix, cType);
     });
     $("addinDownloadPngBtn").addEventListener("click", () => {
       if (state.activeChartInst) state.activeChartInst.downloadPng(`${state.activeSheetName || "chart"}.png`);
@@ -1969,7 +1997,7 @@
     state.isExcelHost = isExcel;
     applyTheme();
     applyLang();
-    bindEvents();
+    if (!eventsBound) { bindEvents(); eventsBound = true; }
 
     const pill = $("addinModePill");
     if (isExcel) {
@@ -1981,6 +2009,8 @@
       try {
         await Excel.run(async (context) => {
           context.workbook.worksheets.onActivated.add(async (event) => {
+            if (activationTickets.delete(event.worksheetId)) return;
+            if (state.activeView === "sheet" && getActiveSheet()?.excelId === event.worksheetId) return;
             await syncFromExcel(false);
           });
           await context.sync();
@@ -1997,20 +2027,21 @@
     await syncFromExcel(false);
   }
 
-  let booted = false;
+  let booted = false, eventsBound = false;
   function safeBoot(isExcel) {
-    if (booted) return;
+    if (booted && (!isExcel || state.isExcelHost)) return;
     booted = true;
     bootstrap(isExcel);
   }
 
-  if (typeof Office !== "undefined" && Office.onReady) {
-    Office.onReady((info) => {
-      safeBoot(info && info.host === Office.HostType.Excel);
-    });
-    // Fallback timeout if Office.js is blocked offline outside Excel
-    setTimeout(() => safeBoot(false), 1800);
-  } else {
-    document.addEventListener("DOMContentLoaded", () => safeBoot(false));
+  function connectOffice() {
+    if (typeof Office === "undefined" || !Office.onReady) return false;
+    Office.onReady(info => safeBoot(info?.host === Office.HostType.Excel));
+    return true;
   }
+  if (!connectOffice()) {
+    document.querySelector('script[src*="appsforoffice.microsoft.com"]')?.addEventListener("load", connectOffice, { once: true });
+    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", () => safeBoot(false), { once: true });
+    else safeBoot(false);
+  } else setTimeout(() => safeBoot(false), 1800);
 })();

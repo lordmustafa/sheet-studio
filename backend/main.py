@@ -9,14 +9,18 @@ from typing import Any, Optional
 from urllib.parse import quote
 
 from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from backend.cross_analytics import compute_cross_analytics
+from backend.dashboard_export import save_dashboard_as_sheet
 from backend.excel_fetcher import ExcelFetchError, fetch_excel_from_url
 from backend.ms_graph import MicrosoftGraphManager
 from backend.sample_workbook import generate_sample_workbook_bytes
+from backend.smart_dashboard import compute_smart_dashboard
 from backend.templates_catalog import generate_template_xlsx_bytes, get_templates_list
 from backend.workbook_store import WorkbookStore
 
@@ -24,13 +28,20 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 FRONTEND_DIR = ROOT_DIR / "frontend"
 DATA_DIR = ROOT_DIR / "data"
 
-app = FastAPI(title="SheetStudio API", version="1.0.0")
+MAX_UPLOAD_BYTES = 50 * 1024 * 1024  # 50 MB
+
+# Only the local app / Office add-in (localhost, 127.0.0.1 on any port) and GitHub Pages
+# deployments (https://<user>.github.io) may call this API from a browser. No cookies are used,
+# so credentials are disabled (a wildcard origin + credentials would let any site drive the API).
+ALLOWED_ORIGIN_REGEX = r"^(https?://(localhost|127\.0\.0\.1)(:\d+)?|https://[A-Za-z0-9-]+\.github\.io)$"
+
+app = FastAPI(title="SheetStudio API", version="2.0.0")
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
+    allow_origin_regex=ALLOWED_ORIGIN_REGEX,
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["*"],
 )
 
@@ -82,6 +93,63 @@ class AddColumnRequest(BaseModel):
 class RenameColumnRequest(BaseModel):
     old_name: str
     new_name: str
+
+
+class DeleteColumnRequest(BaseModel):
+    name: str
+
+
+class ColumnFormatItem(BaseModel):
+    column: str
+    format: dict[str, Any]
+    convert_values: bool = True
+    on_error: str = "keep"
+    default_value: Any = ""
+
+
+class ColumnFormatRequest(BaseModel):
+    column: Optional[str] = None
+    format: Optional[dict[str, Any]] = None
+    convert_values: bool = True
+    on_error: str = "keep"
+    default_value: Any = ""
+    lang: str = "en"
+    columns: Optional[list[ColumnFormatItem]] = None
+
+
+class CrossAnalyticsRequest(BaseModel):
+    sheets: list[str] = Field(default_factory=list)
+    metric_requests: list[dict[str, Any]] = Field(default_factory=list)
+    include_dashboards: bool = False
+
+
+class SmartDashboardRequest(BaseModel):
+    search: str = ""
+    filters: list[dict[str, Any]] = Field(default_factory=list)
+    filter_logic: str = "and"
+    slicers: dict[str, list[Any]] = Field(default_factory=dict)
+    date_range: Optional[dict[str, Any]] = None
+    numeric_range: Optional[dict[str, Any]] = None
+    chart_specs: list[dict[str, Any]] = Field(default_factory=list)
+    lang: str = "ar"
+
+
+class SaveDashboardRequest(BaseModel):
+    scope: str = "sheet"
+    sheet_name: Optional[str] = None
+    dashboard_sheet_name: Optional[str] = None
+    title: Optional[str] = None
+    lang: str = "ar"
+    replace_existing: bool = False
+    search: str = ""
+    filters: list[dict[str, Any]] = Field(default_factory=list)
+    filter_logic: str = "and"
+    slicers: dict[str, list[Any]] = Field(default_factory=dict)
+    date_range: Optional[dict[str, Any]] = None
+    numeric_range: Optional[dict[str, Any]] = None
+    chart_specs: list[dict[str, Any]] = Field(default_factory=list)
+    metric_requests: list[dict[str, Any]] = Field(default_factory=list)
+    sheets: list[str] = Field(default_factory=list)
 
 
 class CreateSheetRequest(BaseModel):
@@ -278,9 +346,26 @@ async def refresh_workbook() -> dict[str, Any]:
     return await load_from_url(LoadUrlRequest(url=store.source_url))
 
 
+def _too_large_exception() -> HTTPException:
+    mb = MAX_UPLOAD_BYTES // (1024 * 1024)
+    return HTTPException(
+        status_code=413,
+        detail={
+            "code": "FILE_TOO_LARGE",
+            "message": f"File exceeds the {mb} MB upload limit.",
+            "hint_ar": f"حجم الملف يتجاوز الحد الأقصى المسموح ({mb} ميغابايت).",
+            "hint_en": f"The file is larger than the maximum allowed size ({mb} MB).",
+        },
+    )
+
+
 @app.post("/api/workbook/upload")
 async def upload_workbook(file: UploadFile = File(...)) -> dict[str, Any]:
-    data = await file.read()
+    if file.size is not None and file.size > MAX_UPLOAD_BYTES:
+        raise _too_large_exception()
+    data = await file.read(MAX_UPLOAD_BYTES + 1)
+    if len(data) > MAX_UPLOAD_BYTES:
+        raise _too_large_exception()
     filename = file.filename or "uploaded.xlsx"
     suffix = Path(filename).suffix.lower().lstrip(".")
     if suffix not in ("xlsx", "xlsm", "xltx", "xls", "csv"):
@@ -473,11 +558,71 @@ async def rename_column(sheet_name: str, req: RenameColumnRequest) -> dict[str, 
 
 
 @app.post("/api/sheet/{sheet_name}/columns/delete")
-async def delete_column(sheet_name: str, body: dict[str, str]) -> dict[str, Any]:
+async def delete_column(sheet_name: str, req: DeleteColumnRequest) -> dict[str, Any]:
     try:
-        meta = store.delete_column(sheet_name, body.get("name", ""))
+        meta = store.delete_column(sheet_name, req.name)
         return {"sheet": meta, "workbook": store.get_workbook_overview()}
     except (ValueError, KeyError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+def _format_items(req: ColumnFormatRequest) -> list[dict[str, Any]]:
+    items: list[dict[str, Any]] = []
+    if req.column and req.format is not None:
+        items.append(
+            {
+                "column": req.column,
+                "format": req.format,
+                "convert_values": req.convert_values,
+                "on_error": req.on_error,
+                "default_value": req.default_value,
+            }
+        )
+    for it in req.columns or []:
+        items.append(it.model_dump())
+    return items
+
+
+@app.post("/api/sheet/{sheet_name}/columns/format/preview")
+async def preview_column_format(sheet_name: str, req: ColumnFormatRequest) -> dict[str, Any]:
+    items = _format_items(req)
+    if not items:
+        raise HTTPException(status_code=400, detail="Provide 'column' and 'format'.")
+    try:
+        first = items[0]
+        result = store.preview_column_format(
+            sheet_name,
+            first["column"],
+            first["format"],
+            first["convert_values"],
+            first["on_error"],
+            first["default_value"],
+            req.lang,
+        )
+        if len(items) > 1:
+            result["previews"] = [result] + [
+                store.preview_column_format(
+                    sheet_name, it["column"], it["format"], it["convert_values"], it["on_error"], it["default_value"], req.lang
+                )
+                for it in items[1:]
+            ]
+        return result
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc).strip("'\""))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/sheet/{sheet_name}/columns/format")
+async def apply_column_format(sheet_name: str, req: ColumnFormatRequest) -> dict[str, Any]:
+    items = _format_items(req)
+    if not items:
+        raise HTTPException(status_code=400, detail="Provide 'column' and 'format' (or a 'columns' list).")
+    try:
+        return store.apply_column_formats(sheet_name, items)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc).strip("'\""))
+    except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
 
@@ -551,6 +696,49 @@ async def sheet_pivot(sheet_name: str, req: PivotRequest) -> dict[str, Any]:
     try:
         return store.compute_pivot(sheet_name, req.group_by, req.value_col, req.agg, req.limit)
     except (ValueError, KeyError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+# --- Cross-Sheet Analytics, Smart Dashboards & Dashboard Sheets ---
+
+
+@app.get("/api/workbook/cross-analytics")
+async def cross_analytics_get(include_dashboards: bool = False) -> dict[str, Any]:
+    return compute_cross_analytics(store, include_dashboards=include_dashboards)
+
+
+@app.post("/api/workbook/cross-analytics")
+async def cross_analytics_post(req: Optional[CrossAnalyticsRequest] = None) -> dict[str, Any]:
+    req = req or CrossAnalyticsRequest()
+    try:
+        return compute_cross_analytics(
+            store,
+            sheets=req.sheets or None,
+            metric_requests=req.metric_requests or None,
+            include_dashboards=req.include_dashboards,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/sheet/{sheet_name}/smart-dashboard")
+async def smart_dashboard(sheet_name: str, req: Optional[SmartDashboardRequest] = None) -> dict[str, Any]:
+    req = req or SmartDashboardRequest()
+    try:
+        return compute_smart_dashboard(store, sheet_name, req.model_dump())
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc).strip("'\""))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/dashboards/save-as-sheet")
+async def save_dashboard_as_sheet_endpoint(req: SaveDashboardRequest) -> dict[str, Any]:
+    try:
+        return save_dashboard_as_sheet(store, req.model_dump())
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc).strip("'\""))
+    except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
 
@@ -762,7 +950,7 @@ async def graph_status() -> dict[str, Any]:
 @app.post("/api/auth/graph/token")
 async def graph_set_token(req: GraphTokenRequest) -> dict[str, Any]:
     try:
-        return graph_manager.set_manual_token(req.access_token)
+        return await graph_manager.set_manual_token(req.access_token)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
@@ -770,7 +958,8 @@ async def graph_set_token(req: GraphTokenRequest) -> dict[str, Any]:
 @app.post("/api/auth/graph/device-code")
 async def graph_device_code(req: GraphDeviceCodeRequest) -> dict[str, Any]:
     try:
-        return graph_manager.start_device_code_flow(req.client_id, req.tenant_id)
+        # msal performs blocking network I/O -> keep it off the event loop
+        return await run_in_threadpool(graph_manager.start_device_code_flow, req.client_id, req.tenant_id)
     except (ValueError, RuntimeError) as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 

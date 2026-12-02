@@ -11,10 +11,11 @@
     theme: localStorage.getItem("ep_theme") || "dark",
     browserOnlyMode: false,
     workbook: null,
-    view: "welcome", // welcome | overview | sheet
+    view: "welcome", // welcome | overview | cross_analytics | sheet
     activeSheet: null,
-    activeTab: "data", // data | smart | analytics | pivot | charts
+    activeTab: "data", // data | dashboard | smart | analytics | pivot | charts
     activeSmartTool: "lookup", // lookup | compare | rollup | append | filter | splitSheet | rules | transform | recipes
+    pendingSmartPrefill: null,
     sheetState: {}, // per-sheet { search, filters, sortBy, sortDir, page, pageSize, hiddenCols, selectedIds }
     lastQueryResult: null,
     lastPivotResult: null,
@@ -22,6 +23,112 @@
     graphStatus: null,
     graphPollTimer: null,
   };
+
+  // Race-condition sequence guards so rapid sheet switches never render stale data
+  const requestSeq = {
+    table: 0,
+    analytics: 0,
+    pivot: 0,
+    chart: 0,
+  };
+
+  function bumpSheetRequestSeq() {
+    requestSeq.table += 1;
+    requestSeq.analytics += 1;
+    requestSeq.pivot += 1;
+    requestSeq.chart += 1;
+  }
+
+  function getSheetMonogram(name) {
+    let s = String(name || "").trim();
+    if (!s) return "S";
+    if (s.startsWith("ال") && s.length > 2) {
+      s = s.slice(2).trim();
+    }
+    s = s.replace(/^[\s_\-–—.]+/, "");
+    return (s.charAt(0) || String(name).trim().charAt(0) || "S").toUpperCase();
+  }
+
+  function fmtNum(n) {
+    if (window.ExcelCharts && typeof window.ExcelCharts.fmtNum === "function") {
+      return window.ExcelCharts.fmtNum(n);
+    }
+    if (n === null || n === undefined || Number.isNaN(Number(n))) return "0";
+    return Number(n).toLocaleString("en-US", { maximumFractionDigits: 2 });
+  }
+
+  function isNumericType(ctype) {
+    return ctype === "number" || ctype === "integer" || ctype === "currency" || ctype === "percentage";
+  }
+
+  function getEffectiveColumnType(meta, col) {
+    if (!meta) return "text";
+    const fmt = (meta.column_formats || {})[col];
+    if (fmt && fmt.type) return fmt.type;
+    return (meta.column_types || {})[col] || "text";
+  }
+
+  function formatCellDisplay(value, col, meta = null) {
+    if (value === null || value === undefined) return "";
+    if (typeof value === "string" && value.trim() === "") return "";
+    const resolvedMeta = meta || getSheetMeta(state.activeSheet);
+    const fmtSpec = resolvedMeta && resolvedMeta.column_formats ? resolvedMeta.column_formats[col] : null;
+    const ctype = getEffectiveColumnType(resolvedMeta, col);
+
+    if (fmtSpec && window.SheetFormat && typeof window.SheetFormat.formatCellValue === "function") {
+      try {
+        const formatted = window.SheetFormat.formatCellValue(value, fmtSpec, state.lang);
+        if (formatted !== undefined && formatted !== null) return String(formatted);
+      } catch {
+        // fallback below
+      }
+    }
+
+    if (isNumericType(ctype)) {
+      const s = String(value).trim();
+      if (s === "") return "";
+      const n = Number(s);
+      if (!Number.isNaN(n)) {
+        if (window.SheetFormat && typeof window.SheetFormat.formatCellValue === "function") {
+          try {
+            return String(window.SheetFormat.formatCellValue(n, { type: ctype, thousands: true }, state.lang));
+          } catch {
+            // fallback
+          }
+        }
+        return n.toLocaleString("en-US", { maximumFractionDigits: 4 });
+      }
+    }
+    return String(value);
+  }
+
+  function formatMetricDisplay(numVal, col, meta = null) {
+    if (numVal === null || numVal === undefined || Number.isNaN(Number(numVal))) return "—";
+    const resolvedMeta = meta || getSheetMeta(state.activeSheet);
+    const fmtSpec = resolvedMeta && resolvedMeta.column_formats ? resolvedMeta.column_formats[col] : null;
+    if (fmtSpec && isNumericType(fmtSpec.type) && window.SheetFormat && typeof window.SheetFormat.formatCellValue === "function") {
+      try {
+        return String(window.SheetFormat.formatCellValue(Number(numVal), fmtSpec, state.lang));
+      } catch {
+        // fallback
+      }
+    }
+    return fmtNum(numVal);
+  }
+
+  function triggerSheetExport(fmt, sheetName = null) {
+    if (fmt === "print") {
+      window.print();
+      return;
+    }
+    if (state.browserOnlyMode && window.BrowserWorkbookEngine) {
+      window.BrowserWorkbookEngine.triggerExport(fmt, sheetName);
+    } else if (sheetName) {
+      window.location.href = `/api/export/sheet/${encodeURIComponent(fmt)}/${encodeURIComponent(sheetName)}`;
+    } else {
+      window.location.href = "/api/export/workbook";
+    }
+  }
 
   // Unified crisp Lucide-style SVG icon set (replaces raw emojis everywhere)
   const SVG_PATHS = {
@@ -176,6 +283,8 @@
     $("themeIconMoon").classList.toggle("hidden", state.theme === "dark");
     // Re-render visible chart if any
     if (state.view === "overview" && state.workbook) renderOverviewChart();
+    if (state.view === "cross_analytics" && window.CrossAnalyticsUI) window.CrossAnalyticsUI.rerenderCharts();
+    if (state.view === "sheet" && state.activeTab === "dashboard" && window.SmartDashboardUI) window.SmartDashboardUI.rerenderCharts();
     if (state.view === "sheet" && state.activeTab === "charts") renderStudioChart();
     if (state.view === "sheet" && state.activeTab === "pivot" && state.lastPivotResult) renderPivotChart(state.lastPivotResult);
   }
@@ -207,16 +316,23 @@
     if (state.workbook && state.workbook.loaded) {
       renderSidebar();
       if (state.view === "overview") renderOverview();
+      if (state.view === "cross_analytics" && window.CrossAnalyticsUI) {
+        window.CrossAnalyticsUI.loadAndRender({ keepState: true });
+      }
       if (state.view === "sheet" && state.activeSheet) {
         const meta = getSheetMeta(state.activeSheet);
         if (meta) {
           $("sheetStatsBadge").textContent = `${meta.row_count} ${t("rowsUnit")} × ${meta.col_count} ${t("colsUnit")}`;
         }
         if (state.activeTab === "data") fetchAndRenderSheetTable();
+        else if (state.activeTab === "dashboard" && window.SmartDashboardUI) window.SmartDashboardUI.mount(state.activeSheet);
         else if (state.activeTab === "smart") renderSmartToolsTab();
         else if (state.activeTab === "analytics") loadAndRenderAnalytics();
         else if (state.activeTab === "pivot") runPivot();
-        else if (state.activeTab === "charts") renderStudioChart();
+        else if (state.activeTab === "charts") {
+          syncChartStudioControlsVisibility();
+          renderStudioChart();
+        }
       }
     }
   }
@@ -266,6 +382,10 @@
   }
 
   function closeModal() {
+    if (state.graphPollTimer) {
+      clearInterval(state.graphPollTimer);
+      state.graphPollTimer = null;
+    }
     $("modalBackdrop").classList.add("hidden");
     $("modalDialog").classList.remove("modal-wide");
     $("modalBody").innerHTML = "";
@@ -352,11 +472,13 @@
       footer.classList.add("hidden");
       $("refreshWbBtn").classList.add("hidden");
       if ($("navOverviewBtn")) $("navOverviewBtn").classList.add("hidden");
+      if ($("navCrossAnalyticsBtn")) $("navCrossAnalyticsBtn").classList.add("hidden");
       if ($("navHomeBtn")) $("navHomeBtn").classList.toggle("active", state.view === "welcome");
       return;
     }
 
     if ($("navOverviewBtn")) $("navOverviewBtn").classList.remove("hidden");
+    if ($("navCrossAnalyticsBtn")) $("navCrossAnalyticsBtn").classList.remove("hidden");
     countEl.textContent = String(wb.sheet_count);
     footer.classList.remove("hidden");
     $("wbFilename").textContent = wb.filename || "workbook.xlsx";
@@ -370,15 +492,18 @@
 
     if ($("navHomeBtn")) $("navHomeBtn").classList.toggle("active", state.view === "welcome");
     $("navOverviewBtn").classList.toggle("active", state.view === "overview");
+    if ($("navCrossAnalyticsBtn")) $("navCrossAnalyticsBtn").classList.toggle("active", state.view === "cross_analytics");
 
     list.innerHTML = "";
     wb.sheets.forEach((s, idx) => {
       const color = SHEET_COLORS[idx % SHEET_COLORS.length];
       const btn = document.createElement("button");
       btn.className = `nav-item ${state.view === "sheet" && state.activeSheet === s.name ? "active" : ""}`;
+      const dashTag = s.is_dashboard ? `<span class="dash-sheet-pill" title="Dashboard">📊</span>` : "";
       btn.innerHTML = `
         <span class="sheet-dot" style="background:${color}"></span>
         <span class="nav-label" title="${escapeHtml(s.name)}">${escapeHtml(s.name)}</span>
+        ${dashTag}
         <span class="nav-badge">${s.row_count}</span>
       `;
       btn.addEventListener("click", () => openSheetPage(s.name));
@@ -390,6 +515,7 @@
     state.view = viewName;
     $("welcomeView").classList.toggle("hidden", viewName !== "welcome");
     $("overviewView").classList.toggle("hidden", viewName !== "overview");
+    if ($("crossAnalyticsView")) $("crossAnalyticsView").classList.toggle("hidden", viewName !== "cross_analytics");
     $("sheetView").classList.toggle("hidden", viewName !== "sheet");
     // Avoid duplicating the URL input bar when on Welcome view
     if ($("topUrlForm")) $("topUrlForm").classList.toggle("hidden", viewName === "welcome");
@@ -399,6 +525,53 @@
     }
     syncSidebarBackdrop();
     renderSidebar();
+  }
+
+  function openView(viewName) {
+    if (viewName === "overview") {
+      if (state.workbook && state.workbook.loaded) {
+        renderOverview();
+        switchView("overview");
+      } else {
+        switchView("welcome");
+      }
+      return;
+    }
+    if (viewName === "cross_analytics") {
+      if (state.workbook && state.workbook.loaded) {
+        switchView("cross_analytics");
+        if (window.CrossAnalyticsUI) window.CrossAnalyticsUI.loadAndRender();
+      } else {
+        switchView("welcome");
+      }
+      return;
+    }
+    switchView(viewName);
+  }
+
+  function refreshAfterWorkbookMutation(wb, { sheet = null, refreshView = true } = {}) {
+    if (wb) state.workbook = wb;
+    if (sheet && state.workbook && Array.isArray(state.workbook.sheets)) {
+      const idx = state.workbook.sheets.findIndex((s) => s.name === sheet.name);
+      if (idx >= 0) state.workbook.sheets[idx] = sheet;
+    }
+    renderSidebar();
+    if (!refreshView) return;
+    if (state.view === "overview") {
+      renderOverview();
+    } else if (state.view === "cross_analytics" && window.CrossAnalyticsUI) {
+      window.CrossAnalyticsUI.loadAndRender({ keepState: true });
+    } else if (state.view === "sheet" && state.activeSheet) {
+      const meta = getSheetMeta(state.activeSheet);
+      if (meta) {
+        $("sheetStatsBadge").textContent = `${meta.row_count} ${t("rowsUnit")} × ${meta.col_count} ${t("colsUnit")}`;
+      }
+      if (state.activeTab === "data") fetchAndRenderSheetTable();
+      else if (state.activeTab === "dashboard" && window.SmartDashboardUI) window.SmartDashboardUI.mount(state.activeSheet);
+      else if (state.activeTab === "analytics") loadAndRenderAnalytics();
+      else if (state.activeTab === "pivot") setupPivotControls();
+      else if (state.activeTab === "charts") setupChartControls();
+    }
   }
 
   // --- Workbook Loading ---
@@ -572,9 +745,12 @@
   }
 
   function onWorkbookLoaded(wb) {
+    bumpSheetRequestSeq();
     state.workbook = wb;
     state.sheetState = {};
     state.activeSheet = null;
+    if (window.CrossAnalyticsUI && window.CrossAnalyticsUI.reset) window.CrossAnalyticsUI.reset();
+    if (window.SmartDashboardUI && window.SmartDashboardUI.resetAll) window.SmartDashboardUI.resetAll();
     loadRecentLinks();
     renderOverview();
     switchView("overview");
@@ -860,16 +1036,20 @@
 
   // --- Dedicated Sheet Page ---
 
-  function openSheetPage(sheetName, defaultTab = "data") {
+  function openSheetPage(sheetName, defaultTab = "data", opts = {}) {
     const meta = getSheetMeta(sheetName);
     if (!meta) return;
 
+    bumpSheetRequestSeq();
     state.activeSheet = sheetName;
+    if (opts && opts.smartTool) state.activeSmartTool = opts.smartTool;
+    if (opts && opts.smartPrefill) state.pendingSmartPrefill = opts.smartPrefill;
+
     const idx = state.workbook.sheets.findIndex((s) => s.name === sheetName);
     const color = SHEET_COLORS[Math.max(idx, 0) % SHEET_COLORS.length];
 
     $("activeSheetIcon").style.background = color;
-    $("activeSheetIcon").textContent = sheetName.trim().charAt(0).toUpperCase() || "S";
+    $("activeSheetIcon").textContent = getSheetMonogram(sheetName);
     $("sheetPageTitle").textContent = sheetName;
 
     const st = getSheetState(sheetName);
@@ -889,12 +1069,14 @@
       b.classList.toggle("active", b.dataset.tab === tabName);
     });
     $("tabData").classList.toggle("hidden", tabName !== "data");
+    if ($("tabDashboard")) $("tabDashboard").classList.toggle("hidden", tabName !== "dashboard");
     if ($("tabSmart")) $("tabSmart").classList.toggle("hidden", tabName !== "smart");
     $("tabAnalytics").classList.toggle("hidden", tabName !== "analytics");
     $("tabPivot").classList.toggle("hidden", tabName !== "pivot");
     $("tabCharts").classList.toggle("hidden", tabName !== "charts");
 
     if (tabName === "data") fetchAndRenderSheetTable();
+    else if (tabName === "dashboard" && window.SmartDashboardUI) window.SmartDashboardUI.mount(state.activeSheet);
     else if (tabName === "smart") renderSmartToolsTab();
     else if (tabName === "analytics") loadAndRenderAnalytics();
     else if (tabName === "pivot") setupPivotControls();
@@ -906,6 +1088,7 @@
   async function fetchAndRenderSheetTable() {
     const sheetName = state.activeSheet;
     if (!sheetName) return;
+    const seq = ++requestSeq.table;
     const st = getSheetState(sheetName);
 
     try {
@@ -921,6 +1104,7 @@
           page_size: st.pageSize,
         },
       });
+      if (seq !== requestSeq.table || state.activeSheet !== sheetName) return;
       state.lastQueryResult = data;
 
       // Sync sheet metadata in workbook overview
@@ -935,6 +1119,7 @@
       renderDataTable(data, st);
       renderSidebar();
     } catch (err) {
+      if (seq !== requestSeq.table || state.activeSheet !== sheetName) return;
       showToast(err.message, "error");
     }
   }
@@ -1056,32 +1241,47 @@
     }
   }
 
-  function formatSmartCellHtml(rawVal, isNum) {
-    if (isNum && !Number.isNaN(Number(rawVal))) {
-      return escapeHtml(Number(rawVal).toLocaleString("en-US", { maximumFractionDigits: 4 }));
+  function formatSmartCellHtml(rawVal, col, meta) {
+    if (rawVal === null || rawVal === undefined) return "";
+    const trimmed = String(rawVal).trim();
+    if (trimmed === "") return "";
+
+    const fmtSpec = meta && meta.column_formats ? meta.column_formats[col] : null;
+    const ctype = getEffectiveColumnType(meta, col);
+
+    if (fmtSpec && (fmtSpec.type !== "text" || fmtSpec.custom_prefix || fmtSpec.custom_suffix)) {
+      return escapeHtml(formatCellDisplay(rawVal, col, meta));
     }
-    const s = String(rawVal ?? "").trim();
-    if (!s) return "";
-    const low = s.toLowerCase();
+
+    if (isNumericType(ctype) && !Number.isNaN(Number(trimmed))) {
+      return escapeHtml(formatCellDisplay(rawVal, col, meta));
+    }
+
+    const low = trimmed.toLowerCase();
     const okSet = new Set(["مدفوعة", "متطابق", "نشط", "متوفر", "معتمد", "ممتاز", "تحصيل مطابق", "paid", "matched", "active", "in stock", "approved"]);
     const warnSet = new Set(["قيد الانتظار", "قيد المراجعة", "في إجازة", "منخفض", "ذهبي", "جيد جداً", "يحتاج متابعة", "اختلاف في القيمة", "pending", "low", "value mismatch"]);
     const errSet = new Set(["متأخرة", "ملغاة", "نفد", "غير مسجل", "overdue", "cancelled", "out of stock", "not found"]);
     const infoSet = new Set(["vip", "جديد", "فضي"]);
 
-    if (okSet.has(low)) return `<span class="status-badge ok">${escapeHtml(s)}</span>`;
-    if (warnSet.has(low)) return `<span class="status-badge warn">${escapeHtml(s)}</span>`;
+    if (okSet.has(low)) return `<span class="status-badge ok">${escapeHtml(trimmed)}</span>`;
+    if (warnSet.has(low)) return `<span class="status-badge warn">${escapeHtml(trimmed)}</span>`;
     if (errSet.has(low) || low.startsWith("موجود في (") || low.startsWith("only in ")) {
-      return `<span class="status-badge err">${escapeHtml(s)}</span>`;
+      return `<span class="status-badge err">${escapeHtml(trimmed)}</span>`;
     }
-    if (infoSet.has(low)) return `<span class="status-badge info">${escapeHtml(s)}</span>`;
-    return escapeHtml(s);
+    if (infoSet.has(low)) return `<span class="status-badge info">${escapeHtml(trimmed)}</span>`;
+    return escapeHtml(trimmed);
   }
 
-  function typeBadgeSymbol(ctype) {
-    if (ctype === "number") return "123";
-    if (ctype === "date") return "📅";
-    if (ctype === "boolean") return "✓";
-    if (ctype === "email") return "@";
+  function typeBadgeSymbol(ctype, fmtSpec = null) {
+    const effective = (fmtSpec && fmtSpec.type) || ctype || "text";
+    if (effective === "currency") return (fmtSpec && fmtSpec.currency_symbol) || "$";
+    if (effective === "percentage") return "%";
+    if (effective === "integer") return "#";
+    if (effective === "number") return "123";
+    if (effective === "datetime") return "DT";
+    if (effective === "date") return "📅";
+    if (effective === "boolean") return "✓";
+    if (effective === "email") return "@";
     return "Aa";
   }
 
@@ -1089,6 +1289,7 @@
     const allCols = data.sheet.columns || [];
     const visibleCols = allCols.filter((c) => !st.hiddenCols.has(c));
     const colTypes = data.sheet.column_types || {};
+    const colFormats = data.sheet.column_formats || {};
 
     // Header
     const thead = $("tableHead");
@@ -1105,11 +1306,13 @@
           .map((col) => {
             const isSorted = st.sortBy === col;
             const arrow = isSorted ? (st.sortDir === "asc" ? "▲" : "▼") : "";
+            const fmtSpec = colFormats[col] || null;
+            const ctype = (fmtSpec && fmtSpec.type) || colTypes[col] || "text";
             return `
               <th class="sortable" data-col="${escapeHtml(col)}">
                 <div class="th-inner">
                   <span>${escapeHtml(col)}</span>
-                  <span class="type-tag">${typeBadgeSymbol(colTypes[col])}</span>
+                  <button type="button" class="type-tag type-tag-btn ${fmtSpec ? "formatted" : ""}" data-format-col="${escapeHtml(col)}" title="${escapeHtml(t("colFormatClickTip"))}">${escapeHtml(typeBadgeSymbol(ctype, fmtSpec))}</button>
                   ${arrow ? `<span class="sort-indicator">${arrow}</span>` : ""}
                 </div>
               </th>
@@ -1119,6 +1322,16 @@
         <th class="row-actions-cell">${state.lang === "ar" ? "عمليات" : "Actions"}</th>
       </tr>
     `;
+
+    // Column Format button click handlers (must stopPropagation so it doesn't trigger sort!)
+    thead.querySelectorAll(".type-tag-btn").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        if (window.ColumnFormatUI && typeof window.ColumnFormatUI.open === "function") {
+          window.ColumnFormatUI.open(state.activeSheet, btn.dataset.formatCol);
+        }
+      });
+    });
 
     // Sort click handlers
     thead.querySelectorAll("th.sortable").forEach((th) => {
@@ -1134,6 +1347,7 @@
           st.sortBy = col;
           st.sortDir = "asc";
         }
+        st.page = 1;
         fetchAndRenderSheetTable();
       });
     });
@@ -1180,9 +1394,12 @@
 
         visibleCols.forEach((col) => {
           const val = row.values[col];
-          const isNum = colTypes[col] === "number" && val !== "" && val !== null && val !== undefined;
-          const cellInner = formatSmartCellHtml(val, isNum);
-          html += `<td class="editable-cell ${isNum ? "num-cell" : ""}" data-row-id="${row._id}" data-col="${escapeHtml(col)}" title="${escapeHtml(String(val ?? ""))}">${cellInner}</td>`;
+          const trimmedVal = String(val ?? "").trim();
+          const effType = getEffectiveColumnType(data.sheet, col);
+          const isNum = isNumericType(effType) && trimmedVal !== "" && !Number.isNaN(Number(trimmedVal));
+          const cellInner = formatSmartCellHtml(val, col, data.sheet);
+          const cellTitle = trimmedVal === "" ? "" : formatCellDisplay(val, col, data.sheet);
+          html += `<td class="editable-cell ${isNum ? "num-cell" : ""}" data-row-id="${row._id}" data-col="${escapeHtml(col)}" title="${escapeHtml(cellTitle)}">${cellInner}</td>`;
         });
 
         html += `
@@ -1218,20 +1435,28 @@
         // Row action buttons
         tr.querySelector(".edit-row-btn").addEventListener("click", () => openRowModal(row));
         tr.querySelector(".dup-row-btn").addEventListener("click", async () => {
-          const res = await api(`/api/sheet/${encodeURIComponent(state.activeSheet)}/rows/${row._id}/duplicate`, { method: "POST" });
-          if (res.workbook) state.workbook = res.workbook;
-          showToast(t("savedSuccess"));
-          fetchAndRenderSheetTable();
+          try {
+            const res = await api(`/api/sheet/${encodeURIComponent(state.activeSheet)}/rows/${row._id}/duplicate`, { method: "POST" });
+            if (res.workbook) state.workbook = res.workbook;
+            showToast(t("savedSuccess"));
+            fetchAndRenderSheetTable();
+          } catch (err) {
+            showToast(err.message, "error");
+          }
         });
         tr.querySelector(".del-row-btn").addEventListener("click", async () => {
-          const res = await api(`/api/sheet/${encodeURIComponent(state.activeSheet)}/rows/delete`, {
-            method: "POST",
-            body: { row_ids: [row._id] },
-          });
-          if (res.workbook) state.workbook = res.workbook;
-          st.selectedIds.delete(row._id);
-          showToast(t("deletedSuccess"));
-          fetchAndRenderSheetTable();
+          try {
+            const res = await api(`/api/sheet/${encodeURIComponent(state.activeSheet)}/rows/delete`, {
+              method: "POST",
+              body: { row_ids: [row._id] },
+            });
+            if (res.workbook) state.workbook = res.workbook;
+            st.selectedIds.delete(row._id);
+            showToast(t("deletedSuccess"));
+            fetchAndRenderSheetTable();
+          } catch (err) {
+            showToast(err.message, "error");
+          }
         });
 
         tbody.appendChild(tr);
@@ -1252,8 +1477,8 @@
               if (!stat) return `<td></td>`;
               return `
                 <td class="num-cell">
-                  <span>${t("sumShort")}: ${window.ExcelCharts.fmtNum(stat.sum)}</span>
-                  <span class="foot-sub">${t("avgShort")}: ${window.ExcelCharts.fmtNum(stat.avg)}</span>
+                  <span>${t("sumShort")}: ${escapeHtml(formatMetricDisplay(stat.sum, col, data.sheet))}</span>
+                  <span class="foot-sub">${t("avgShort")}: ${escapeHtml(formatMetricDisplay(stat.avg, col, data.sheet))}</span>
                 </td>
               `;
             })
@@ -1285,6 +1510,7 @@
     if (td.classList.contains("editing")) return;
     const col = td.dataset.col;
     const oldVal = row.values[col] ?? "";
+    const originalHtml = td.innerHTML;
     td.classList.add("editing");
     td.innerHTML = `<input class="inline-edit-input" type="text" value="${escapeHtml(oldVal)}" />`;
     const input = td.querySelector("input");
@@ -1292,12 +1518,17 @@
     input.select();
 
     let finished = false;
+    function restoreOriginal() {
+      td.classList.remove("editing");
+      td.innerHTML = originalHtml;
+    }
+
     async function commit() {
       if (finished) return;
       finished = true;
       const newVal = input.value;
       if (String(newVal) === String(oldVal)) {
-        fetchAndRenderSheetTable();
+        restoreOriginal();
         return;
       }
       try {
@@ -1310,7 +1541,7 @@
         fetchAndRenderSheetTable();
       } catch (err) {
         showToast(err.message, "error");
-        fetchAndRenderSheetTable();
+        restoreOriginal();
       }
     }
 
@@ -1320,7 +1551,7 @@
         commit();
       } else if (e.key === "Escape") {
         finished = true;
-        fetchAndRenderSheetTable();
+        restoreOriginal();
       }
     });
     input.addEventListener("blur", commit);
@@ -1336,12 +1567,18 @@
     const fieldsHtml = meta.columns
       .map((col, idx) => {
         const val = isEdit ? existingRow.values[col] ?? "" : "";
-        const ctype = (meta.column_types || {})[col] || "text";
-        const inputType = ctype === "number" ? "text" : ctype === "date" ? "date" : "text";
+        const valStr = String(val).trim();
+        const fmtSpec = (meta.column_formats || {})[col] || null;
+        const ctype = getEffectiveColumnType(meta, col);
+        const hasTime = /\d{1,2}:\d{2}/.test(valStr) || (valStr.includes("T") && valStr.length > 10);
+        const isPlainIsoDate = /^\d{4}-\d{2}-\d{2}$/.test(valStr);
+        // Never use type="date" for datetime or non-ISO values so timestamps are never blanked out!
+        const inputType = ctype === "date" && !hasTime && (!valStr || isPlainIsoDate) ? "date" : "text";
+        const placeholder = ctype === "datetime" ? "YYYY-MM-DD HH:mm:ss" : "";
         return `
           <div class="form-group">
-            <label for="rowField_${idx}">${escapeHtml(col)} <span class="type-tag">${typeBadgeSymbol(ctype)}</span></label>
-            <input id="rowField_${idx}" data-col="${escapeHtml(col)}" class="input" type="${inputType}" value="${escapeHtml(val)}" />
+            <label for="rowField_${idx}">${escapeHtml(col)} <span class="type-tag">${escapeHtml(typeBadgeSymbol(ctype, fmtSpec))}</span></label>
+            <input id="rowField_${idx}" data-col="${escapeHtml(col)}" class="input" type="${inputType}" value="${escapeHtml(val)}" ${placeholder ? `placeholder="${placeholder}"` : ""} />
           </div>
         `;
       })
@@ -1596,6 +1833,15 @@
     const colOptions = `<option value="">${state.lang === "ar" ? "جميع الأعمدة" : "All columns"}</option>` +
       meta.columns.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("");
     const colOnlyOptions = meta.columns.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("");
+    const dedupeColChecks = meta.columns
+      .map(
+        (c) => `
+        <label class="check-pill">
+          <input type="checkbox" class="dedupe-col-chk" value="${escapeHtml(c)}" />
+          <span>${escapeHtml(c)}</span>
+        </label>`
+      )
+      .join("");
 
     openModal({
       title: t("cleaningTools"),
@@ -1610,6 +1856,10 @@
             <select id="frCol" class="input">${colOptions}</select>
             <button id="runFindReplaceBtn" type="button" class="btn btn-primary btn-sm">${state.lang === "ar" ? "تنفيذ الاستبدال" : "Replace All"}</button>
           </div>
+          <label class="col-manage-left" style="font-size:12.5px;color:var(--text-muted);cursor:pointer;">
+            <input type="checkbox" id="frMatchCase" />
+            <span>${escapeHtml(t("matchCaseLabel"))}</span>
+          </label>
         </div>
 
         <div class="tool-section">
@@ -1622,7 +1872,9 @@
         </div>
 
         <div class="tool-section">
-          <h4>${state.lang === "ar" ? "3. تنظيف سريع للشيت" : "3. Quick Sheet Cleanup"}</h4>
+          <h4>${state.lang === "ar" ? "3. تنظيف سريع للشيت وإزالة التكرار" : "3. Quick Sheet Cleanup & Deduplicate"}</h4>
+          <div class="field-hint">${escapeHtml(t("dedupeColsLabel"))}</div>
+          <div class="check-pills-grid" style="max-height:110px;">${dedupeColChecks}</div>
           <div class="form-grid-2">
             <button id="runDedupeBtn" type="button" class="btn btn-secondary btn-sm">${state.lang === "ar" ? "إزالة الصفوف المكررة" : "Remove Duplicate Rows"}</button>
             <button id="runTrimBtn" type="button" class="btn btn-secondary btn-sm">${state.lang === "ar" ? "تنظيف المسافات الزائدة" : "Trim Extra Whitespace"}</button>
@@ -1634,10 +1886,11 @@
           const find_text = body.querySelector("#frFind").value;
           const replace_text = body.querySelector("#frReplace").value;
           const column = body.querySelector("#frCol").value || null;
+          const match_case = Boolean(body.querySelector("#frMatchCase").checked);
           try {
             const res = await api(`/api/sheet/${encodeURIComponent(state.activeSheet)}/tools/find-replace`, {
               method: "POST",
-              body: { find_text, replace_text, column },
+              body: { find_text, replace_text, column, match_case },
             });
             showToast(state.lang === "ar" ? `تم استبدال ${res.replaced_cells} خلية` : `Replaced ${res.replaced_cells} cell(s)`);
             close();
@@ -1664,10 +1917,11 @@
         });
 
         body.querySelector("#runDedupeBtn").addEventListener("click", async () => {
+          const selectedCols = Array.from(body.querySelectorAll(".dedupe-col-chk:checked")).map((c) => c.value);
           try {
             const res = await api(`/api/sheet/${encodeURIComponent(state.activeSheet)}/tools/remove-duplicates`, {
               method: "POST",
-              body: {},
+              body: { columns: selectedCols.length ? selectedCols : null },
             });
             if (res.workbook) state.workbook = res.workbook;
             showToast(state.lang === "ar" ? `تم حذف ${res.removed_rows} سجل مكرر` : `Removed ${res.removed_rows} duplicate row(s)`);
@@ -1698,18 +1952,23 @@
     const st = getSheetState(state.activeSheet);
     if (!meta) return;
 
+    const colFormats = meta.column_formats || {};
     const listHtml = meta.columns
-      .map((col, i) => {
+      .map((col) => {
         const visible = !st.hiddenCols.has(col);
+        const fmtSpec = colFormats[col] || null;
+        const effType = getEffectiveColumnType(meta, col);
         return `
           <div class="col-manage-item" data-col="${escapeHtml(col)}">
             <label class="col-manage-left">
               <input type="checkbox" class="col-vis-chk" data-col="${escapeHtml(col)}" ${visible ? "checked" : ""} />
               <span>${escapeHtml(col)}</span>
+              <span class="type-tag ${fmtSpec ? "formatted" : ""}">${escapeHtml(typeBadgeSymbol(effType, fmtSpec))}</span>
             </label>
-            <div style="display:flex;gap:4px;">
-              <button type="button" class="btn btn-ghost btn-sm col-rename-btn" data-col="${escapeHtml(col)}">${state.lang === "ar" ? "تسمية" : "Rename"}</button>
-              <button type="button" class="btn btn-ghost btn-sm col-del-btn" style="color:var(--danger);" data-col="${escapeHtml(col)}">${state.lang === "ar" ? "حذف" : "Delete"}</button>
+            <div style="display:flex;gap:4px;flex-wrap:wrap;">
+              <button type="button" class="btn btn-secondary btn-sm col-format-btn" style="height:30px;padding:0 9px;font-size:11.5px;" data-col="${escapeHtml(col)}">${escapeHtml(t("colFormatBtn"))}</button>
+              <button type="button" class="btn btn-ghost btn-sm col-rename-btn" style="height:30px;padding:0 9px;font-size:11.5px;" data-col="${escapeHtml(col)}">${state.lang === "ar" ? "تسمية" : "Rename"}</button>
+              <button type="button" class="btn btn-ghost btn-sm col-del-btn" style="height:30px;padding:0 9px;font-size:11.5px;color:var(--danger);" data-col="${escapeHtml(col)}">${state.lang === "ar" ? "حذف" : "Delete"}</button>
             </div>
           </div>
         `;
@@ -1717,7 +1976,8 @@
       .join("");
 
     openModal({
-      title: state.lang === "ar" ? "إدارة وإظهار/إخفاء الأعمدة" : "Manage Columns",
+      title: state.lang === "ar" ? "إدارة وتنسيق وإظهار/إخفاء الأعمدة" : "Manage & Format Columns",
+      wide: true,
       bodyHtml: `<div style="display:flex;flex-direction:column;gap:8px;">${listHtml}</div>`,
       onMount: (body, close) => {
         body.querySelectorAll(".col-vis-chk").forEach((chk) => {
@@ -1725,6 +1985,15 @@
             if (chk.checked) st.hiddenCols.delete(chk.dataset.col);
             else st.hiddenCols.add(chk.dataset.col);
             fetchAndRenderSheetTable();
+          });
+        });
+
+        body.querySelectorAll(".col-format-btn").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const col = btn.dataset.col;
+            if (window.ColumnFormatUI && typeof window.ColumnFormatUI.open === "function") {
+              window.ColumnFormatUI.open(state.activeSheet, col);
+            }
           });
         });
 
@@ -1743,6 +2012,16 @@
                     body: { old_name, new_name },
                   });
                   if (res.workbook) state.workbook = res.workbook;
+                  if (st.sortBy === old_name) st.sortBy = new_name;
+                  if (st.hiddenCols.has(old_name)) {
+                    st.hiddenCols.delete(old_name);
+                    st.hiddenCols.add(new_name);
+                  }
+                  if (Array.isArray(st.filters)) {
+                    st.filters.forEach((f) => {
+                      if (f.column === old_name) f.column = new_name;
+                    });
+                  }
                   showToast(t("savedSuccess"));
                   fetchAndRenderSheetTable();
                 } catch (err) {
@@ -1767,6 +2046,14 @@
                   });
                   if (res.workbook) state.workbook = res.workbook;
                   st.hiddenCols.delete(col);
+                  if (st.sortBy === col) {
+                    st.sortBy = null;
+                    st.sortDir = "asc";
+                  }
+                  if (Array.isArray(st.filters)) {
+                    st.filters = st.filters.filter((f) => f.column !== col);
+                  }
+                  st.page = 1;
                   showToast(t("deletedSuccess"));
                   fetchAndRenderSheetTable();
                 } catch (err) {
@@ -1821,9 +2108,15 @@
   // --- TAB 2: Analytics & Profiling ---
 
   async function loadAndRenderAnalytics() {
-    if (!state.activeSheet) return;
+    const targetSheet = state.activeSheet;
+    if (!targetSheet) return;
+    const seq = ++requestSeq.analytics;
+    const meta = getSheetMeta(targetSheet);
+
     try {
-      const data = await api(`/api/sheet/${encodeURIComponent(state.activeSheet)}/analytics`);
+      const data = await api(`/api/sheet/${encodeURIComponent(targetSheet)}/analytics`);
+      if (seq !== requestSeq.analytics || state.activeSheet !== targetSheet) return;
+      const sheetMeta = data.sheet || meta;
 
       const kpiCards = [
         `<div class="kpi-card">
@@ -1836,28 +2129,40 @@
           <span class="kpi-value">${data.completeness_pct}%</span>
           <span class="kpi-sub">${state.lang === "ar" ? "نسبة الخلايا الممتلئة" : "Non-empty cells"}</span>
         </div>`,
-        ...data.kpis.slice(0, 6).map(
-          (k) => `
+        ...data.kpis.slice(0, 6).map((k) => {
+          const isAvgPrimary = Boolean(k.is_rate || k.agg === "avg");
+          const primaryVal = isAvgPrimary ? (k.value != null ? k.value : k.avg) : (k.value != null ? k.value : k.sum);
+          const primaryLabel = isAvgPrimary ? t("avgShort") : t("sumShort");
+          const secondaryPart = isAvgPrimary
+            ? `${t("sumShort")}: ${escapeHtml(formatMetricDisplay(k.sum, k.column, sheetMeta))}`
+            : `${t("avgShort")}: ${escapeHtml(formatMetricDisplay(k.avg, k.column, sheetMeta))}`;
+          return `
           <div class="kpi-card">
-            <span class="kpi-label">${escapeHtml(k.column)} (${t("sumShort")})</span>
-            <span class="kpi-value">${window.ExcelCharts.fmtNum(k.sum)}</span>
-            <span class="kpi-sub">${t("avgShort")}: ${window.ExcelCharts.fmtNum(k.avg)} • ${window.ExcelCharts.fmtNum(k.min)} – ${window.ExcelCharts.fmtNum(k.max)}</span>
-          </div>`
-        ),
+            <span class="kpi-label">${escapeHtml(k.column)} (${primaryLabel})</span>
+            <span class="kpi-value">${escapeHtml(formatMetricDisplay(primaryVal, k.column, sheetMeta))}</span>
+            <span class="kpi-sub">${secondaryPart} • ${escapeHtml(formatMetricDisplay(k.min, k.column, sheetMeta))} – ${escapeHtml(formatMetricDisplay(k.max, k.column, sheetMeta))}</span>
+          </div>`;
+        }),
       ];
       $("analyticsKpis").innerHTML = kpiCards.join("");
 
       const tbody = $("analyticsTableBody");
       tbody.innerHTML = data.profiles
         .map((p) => {
+          const effType = getEffectiveColumnType(sheetMeta, p.column) || p.type || "text";
+          const fmtSpec = sheetMeta && sheetMeta.column_formats ? sheetMeta.column_formats[p.column] : null;
           const topHtml = (p.top_values || [])
             .slice(0, 3)
-            .map((tv) => `<span class="col-chip">${escapeHtml(tv.value)} (${tv.count})</span>`)
+            .map((tv) => `<span class="col-chip">${escapeHtml(formatCellDisplay(tv.value, p.column, sheetMeta))} (${tv.count})</span>`)
             .join(" ");
           return `
             <tr>
               <td><strong>${escapeHtml(p.column)}</strong></td>
-              <td><span class="type-tag">${escapeHtml(t(`type_${p.type}`))}</span></td>
+              <td>
+                <button type="button" class="type-tag type-tag-btn analytics-fmt-btn ${fmtSpec ? "formatted" : ""}" data-format-col="${escapeHtml(p.column)}" title="${escapeHtml(t("colFormatClickTip"))}">
+                  ${escapeHtml(t(`type_${effType}`))}
+                </button>
+              </td>
               <td>
                 <div class="progress-wrap">
                   <div class="progress-track"><div class="progress-fill" style="width:${p.completeness_pct}%"></div></div>
@@ -1865,15 +2170,25 @@
                 </div>
               </td>
               <td class="num-cell">${p.unique_count.toLocaleString()}</td>
-              <td class="num-cell">${p.sum != null ? window.ExcelCharts.fmtNum(p.sum) : "—"}</td>
-              <td class="num-cell">${p.avg != null ? window.ExcelCharts.fmtNum(p.avg) : "—"}</td>
-              <td class="num-cell">${p.min != null ? `${window.ExcelCharts.fmtNum(p.min)} / ${window.ExcelCharts.fmtNum(p.max)}` : "—"}</td>
+              <td class="num-cell">${p.sum != null ? escapeHtml(formatMetricDisplay(p.sum, p.column, sheetMeta)) : "—"}</td>
+              <td class="num-cell">${p.avg != null ? escapeHtml(formatMetricDisplay(p.avg, p.column, sheetMeta)) : "—"}</td>
+              <td class="num-cell">${p.median != null ? escapeHtml(formatMetricDisplay(p.median, p.column, sheetMeta)) : "—"}</td>
+              <td class="num-cell">${p.min != null ? `${escapeHtml(formatMetricDisplay(p.min, p.column, sheetMeta))} / ${escapeHtml(formatMetricDisplay(p.max, p.column, sheetMeta))}` : "—"}</td>
               <td><div style="display:flex;gap:4px;flex-wrap:wrap;">${topHtml || "—"}</div></td>
             </tr>
           `;
         })
         .join("");
+
+      tbody.querySelectorAll(".analytics-fmt-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          if (window.ColumnFormatUI && typeof window.ColumnFormatUI.open === "function") {
+            window.ColumnFormatUI.open(targetSheet, btn.dataset.formatCol);
+          }
+        });
+      });
     } catch (err) {
+      if (seq !== requestSeq.analytics || state.activeSheet !== targetSheet) return;
       showToast(err.message, "error");
     }
   }
@@ -1888,7 +2203,7 @@
     const valSel = $("pivotValueCol");
     const aggSel = $("pivotAggOp");
 
-    const textCols = meta.columns.filter((c) => meta.column_types[c] !== "number");
+    const textCols = meta.columns.filter((c) => !isNumericType(getEffectiveColumnType(meta, c)));
     const numCols = meta.numeric_columns || [];
 
     groupSel.innerHTML = meta.columns.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("");
@@ -1911,16 +2226,21 @@
   }
 
   async function runPivot() {
+    const targetSheet = state.activeSheet;
+    if (!targetSheet) return;
     const group_by = $("pivotGroupCol").value;
     const agg = $("pivotAggOp").value;
     const value_col = agg === "count" ? null : $("pivotValueCol").value;
     if (!group_by) return;
+    const seq = ++requestSeq.pivot;
+    const meta = getSheetMeta(targetSheet);
 
     try {
-      const res = await api(`/api/sheet/${encodeURIComponent(state.activeSheet)}/pivot`, {
+      const res = await api(`/api/sheet/${encodeURIComponent(targetSheet)}/pivot`, {
         method: "POST",
         body: { group_by, value_col, agg, limit: 20 },
       });
+      if (seq !== requestSeq.pivot || state.activeSheet !== targetSheet) return;
       state.lastPivotResult = res;
 
       $("pivotResultTitle").innerHTML = `<bdi>${escapeHtml(group_by)}</bdi> → <bdi>${escapeHtml(agg.toUpperCase())}</bdi>${value_col ? ` (<bdi>${escapeHtml(value_col)}</bdi>)` : ""}`;
@@ -1930,7 +2250,7 @@
           <tr>
             <td><strong>${escapeHtml(it.label)}</strong></td>
             <td class="num-cell">${it.row_count.toLocaleString()}</td>
-            <td class="num-cell">${window.ExcelCharts.fmtNum(it.value)}</td>
+            <td class="num-cell">${escapeHtml(value_col ? formatMetricDisplay(it.value, value_col, meta) : fmtNum(it.value))}</td>
             <td>
               ${
                 it.share_pct != null
@@ -1945,14 +2265,18 @@
 
       renderPivotChart(res);
     } catch (err) {
+      if (seq !== requestSeq.pivot || state.activeSheet !== targetSheet) return;
       showToast(err.message, "error");
     }
   }
 
   function renderPivotChart(res) {
+    const meta = getSheetMeta(state.activeSheet);
+    const valCol = res && res.agg !== "count" ? res.value_col : null;
     window.ExcelCharts.render($("pivotChartContainer"), {
       type: "hbar",
       items: res.items || [],
+      formatValue: valCol ? (v) => formatMetricDisplay(v, valCol, meta) : undefined,
     });
   }
 
@@ -1971,7 +2295,31 @@
     a.click();
   }
 
-  // --- TAB 4: Charts Studio ---
+  // --- TAB 4: Charts Studio (All 12 Chart Types + Series Support) ---
+
+  function syncChartStudioControlsVisibility() {
+    const type = ($("chartTypeSelect") || {}).value || "bar";
+    const agg = ($("chartAggSelect") || {}).value || "sum";
+    const isMultiSeries = type === "stacked_bar" || type === "grouped_bar";
+    const isScatter = type === "scatter";
+    const isHistogram = type === "histogram";
+
+    if ($("chartSeriesGroup")) $("chartSeriesGroup").classList.toggle("hidden", !isMultiSeries);
+    if ($("chartAggGroup")) $("chartAggGroup").classList.toggle("hidden", isScatter || isHistogram);
+    if ($("chartYGroup")) $("chartYGroup").classList.toggle("hidden", isHistogram);
+    if ($("chartYSelect")) $("chartYSelect").disabled = !isScatter && agg === "count";
+
+    const xLbl = $("chartXAxisLabel");
+    if (xLbl) {
+      if (isHistogram) {
+        xLbl.textContent = state.lang === "ar" ? "العمود الرقمي (التوزيع)" : "Numeric Column";
+      } else if (isScatter) {
+        xLbl.textContent = state.lang === "ar" ? "المحور X (رقمي)" : "X-Axis (Numeric)";
+      } else {
+        xLbl.textContent = t("chartXAxis");
+      }
+    }
+  }
 
   function setupChartControls() {
     const meta = getSheetMeta(state.activeSheet);
@@ -1979,9 +2327,10 @@
 
     const xSel = $("chartXSelect");
     const ySel = $("chartYSelect");
+    const sSel = $("chartSeriesSelect");
     const aggSel = $("chartAggSelect");
 
-    const catCols = meta.columns.filter((c) => meta.column_types[c] !== "number");
+    const catCols = meta.columns.filter((c) => !isNumericType(getEffectiveColumnType(meta, c)));
     const numCols = meta.numeric_columns || [];
 
     xSel.innerHTML = meta.columns.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("");
@@ -1993,31 +2342,116 @@
       .join("");
     if (meta.recommended_value_col) ySel.value = meta.recommended_value_col;
 
-    if (!numCols.length) aggSel.value = "count";
-    ySel.disabled = aggSel.value === "count";
+    if (sSel) {
+      const noneLabel = state.lang === "ar" ? "— بدون سلسلة —" : "— None —";
+      sSel.innerHTML =
+        `<option value="">${noneLabel}</option>` +
+        meta.columns.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("");
+      const secondCat = catCols.find((c) => c !== xSel.value);
+      if (secondCat) sSel.value = secondCat;
+    }
 
+    if (!numCols.length) aggSel.value = "count";
+    syncChartStudioControlsVisibility();
     renderStudioChart();
   }
 
   async function renderStudioChart() {
-    if (!state.activeSheet) return;
+    const targetSheet = state.activeSheet;
+    if (!targetSheet) return;
+    const meta = getSheetMeta(targetSheet);
     const type = $("chartTypeSelect").value;
-    const group_by = $("chartXSelect").value;
+    let x_col = $("chartXSelect").value;
     const agg = $("chartAggSelect").value;
-    const value_col = agg === "count" ? null : $("chartYSelect").value;
-    if (!group_by) return;
+    let y_col = agg === "count" && type !== "scatter" ? null : $("chartYSelect").value;
+    const series_col = (type === "stacked_bar" || type === "grouped_bar") && $("chartSeriesSelect")
+      ? $("chartSeriesSelect").value || ""
+      : "";
+    if (!x_col) return;
+
+    const numCols = (meta && meta.numeric_columns) || [];
+    // Ensure scatter & histogram pick valid numeric columns smoothly
+    if (type === "histogram") {
+      if (numCols.length && !numCols.includes(x_col)) {
+        x_col = numCols[0];
+        $("chartXSelect").value = x_col;
+      }
+      y_col = x_col;
+    } else if (type === "scatter") {
+      if (numCols.length && !numCols.includes(x_col)) {
+        x_col = numCols[0];
+        $("chartXSelect").value = x_col;
+      }
+      if (!y_col || (numCols.length > 1 && y_col === x_col)) {
+        const alt = numCols.find((c) => c !== x_col) || numCols[0] || x_col;
+        y_col = alt;
+        $("chartYSelect").value = y_col;
+      }
+    }
+
+    const seq = ++requestSeq.chart;
+    const formatValue = y_col && type !== "histogram" && agg !== "count"
+      ? (v) => formatMetricDisplay(v, y_col, meta)
+      : undefined;
 
     try {
-      const res = await api(`/api/sheet/${encodeURIComponent(state.activeSheet)}/pivot`, {
-        method: "POST",
-        body: { group_by, value_col, agg, limit: 15 },
-      });
-      $("studioChartTitle").innerHTML = `<bdi>${escapeHtml(state.activeSheet)}</bdi> — <bdi>${escapeHtml(group_by)}</bdi> (<bdi>${escapeHtml(agg.toUpperCase())}</bdi>${value_col ? `: <bdi>${escapeHtml(value_col)}</bdi>` : ""})`;
+      let chartPayload = null;
+      try {
+        const dash = await api(`/api/sheet/${encodeURIComponent(targetSheet)}/smart-dashboard`, {
+          method: "POST",
+          body: {
+            lang: state.lang,
+            chart_specs: [
+              {
+                id: "studio_main",
+                title: "",
+                type,
+                x_col,
+                y_col: y_col || "",
+                series_col,
+                agg: type === "scatter" || type === "histogram" ? "sum" : agg,
+                limit: 15,
+              },
+            ],
+          },
+        });
+        if (seq !== requestSeq.chart || state.activeSheet !== targetSheet) return;
+        if (dash && Array.isArray(dash.charts) && dash.charts.length) {
+          chartPayload = dash.charts[0];
+        }
+      } catch {
+        // Fallback to /pivot for standard chart types if smart-dashboard fails
+        const res = await api(`/api/sheet/${encodeURIComponent(targetSheet)}/pivot`, {
+          method: "POST",
+          body: { group_by: x_col, value_col: y_col, agg, limit: 15 },
+        });
+        if (seq !== requestSeq.chart || state.activeSheet !== targetSheet) return;
+        chartPayload = { type, items: res.items || [], x_label: x_col, y_label: y_col || "" };
+      }
+
+      if (!chartPayload) return;
+
+      const titleStr = type === "histogram"
+        ? `${targetSheet} — ${x_col} (Histogram)`
+        : type === "scatter"
+          ? `${targetSheet} — ${x_col} × ${y_col || ""}`
+          : `${targetSheet} — ${x_col}${series_col ? ` × ${series_col}` : ""} (${agg.toUpperCase()}${y_col ? `: ${y_col}` : ""})`;
+
+      $("studioChartTitle").innerHTML = `<bdi>${escapeHtml(titleStr)}</bdi>`;
       state.activeStudioChart = window.ExcelCharts.render($("studioChartContainer"), {
-        type,
-        items: res.items || [],
+        type: chartPayload.type || type,
+        items: chartPayload.items || [],
+        labels: chartPayload.labels || [],
+        series: chartPayload.series || [],
+        points: chartPayload.points || [],
+        bins: chartPayload.bins || [],
+        title: titleStr,
+        xLabel: chartPayload.x_label || x_col,
+        yLabel: chartPayload.y_label || y_col || "",
+        formatValue,
       });
     } catch (err) {
+      if (seq !== requestSeq.chart || state.activeSheet !== targetSheet) return;
       showToast(err.message, "error");
     }
   }
@@ -2267,7 +2701,7 @@
               </div>
               <div class="key-bridge-grid">
                 <div class="form-group">
-                  <label>${ar ? `عمود المفتاح هنا (${meta.name})` : `Source Key (${meta.name})`}</label>
+                  <label>${ar ? `عمود المفتاح هنا (${escapeHtml(meta.name)})` : `Source Key (${escapeHtml(meta.name)})`}</label>
                   <select id="slSourceKey" class="input">${srcColsOpts}</select>
                   <div id="slSourceSamples" class="sample-chips"></div>
                 </div>
@@ -2402,6 +2836,24 @@
         });
         syncLookupCols(true);
 
+        if (state.pendingSmartPrefill && state.pendingSmartPrefill.tool === "lookup") {
+          const pf = state.pendingSmartPrefill;
+          state.pendingSmartPrefill = null;
+          if (pf.target_sheet) {
+            const tgtSel = ws.querySelector("#slTargetSheet");
+            if (Array.from(tgtSel.options).some((o) => o.value === pf.target_sheet)) {
+              tgtSel.value = pf.target_sheet;
+              syncLookupCols(false);
+            }
+          }
+          if (pf.source_key) ws.querySelector("#slSourceKey").value = pf.source_key;
+          if (pf.target_key) ws.querySelector("#slTargetKey").value = pf.target_key;
+          const tgtMeta = getSheetMeta(ws.querySelector("#slTargetSheet").value) || fallbackTarget;
+          ws.querySelector("#slSourceSamples").innerHTML = sampleChipsHtml(meta, ws.querySelector("#slSourceKey").value, false);
+          ws.querySelector("#slTargetSamples").innerHTML = sampleChipsHtml(tgtMeta, ws.querySelector("#slTargetKey").value, false);
+          renderPullPills(tgtMeta, ws.querySelector("#slTargetKey").value);
+        }
+
         ws.querySelector("#runSmartLookupBtn").addEventListener("click", async () => {
           const pull_columns = Array.from(ws.querySelectorAll(".sl-pull-chk:checked")).map((el) => el.value);
           if (!pull_columns.length) {
@@ -2454,7 +2906,7 @@
           <div class="smart-ws-body">
             <div class="smart-step">
               <div class="smart-step-head">
-                <span class="smart-step-label"><span class="step-num">1</span>${ar ? `الطرف الأول (${meta.name})` : `First Sheet (${meta.name})`}</span>
+                <span class="smart-step-label"><span class="step-num">1</span>${ar ? `الطرف الأول (${escapeHtml(meta.name)})` : `First Sheet (${escapeHtml(meta.name)})`}</span>
               </div>
               <div class="form-grid-2">
                 <div class="form-group">
@@ -2555,6 +3007,24 @@
         });
         syncCompareCols();
 
+        if (state.pendingSmartPrefill && state.pendingSmartPrefill.tool === "compare") {
+          const pf = state.pendingSmartPrefill;
+          state.pendingSmartPrefill = null;
+          if (pf.sheet_b) {
+            const bSel = ws.querySelector("#scSheetB");
+            if (Array.from(bSel.options).some((o) => o.value === pf.sheet_b)) {
+              bSel.value = pf.sheet_b;
+            }
+          }
+          if (pf.key_a) ws.querySelector("#scKeyA").value = pf.key_a;
+          syncCompareCols();
+          if (pf.key_b) {
+            ws.querySelector("#scKeyB").value = pf.key_b;
+            const sb = getSheetMeta(ws.querySelector("#scSheetB").value) || fallbackTarget;
+            ws.querySelector("#scKeyBSamples").innerHTML = sampleChipsHtml(sb, pf.key_b, false);
+          }
+        }
+
         ws.querySelector("#runCompareSheetsBtn").addEventListener("click", async () => {
           try {
             const res = await api("/api/smart/compare-sheets", {
@@ -2612,7 +3082,7 @@
               </div>
               <div class="key-bridge-grid">
                 <div class="form-group">
-                  <label>${ar ? `المفتاح هنا (${meta.name})` : `Key in (${meta.name})`}</label>
+                  <label>${ar ? `المفتاح هنا (${escapeHtml(meta.name)})` : `Key in (${escapeHtml(meta.name)})`}</label>
                   <select id="srSourceKey" class="input">${srcColsOpts}</select>
                   <div id="srSrcSamples" class="sample-chips"></div>
                 </div>
@@ -2692,7 +3162,7 @@
                 </div>
                 <div class="form-group" id="srNewSheetWrap">
                   <label>${ar ? "اسم الشيت الجديد" : "New Sheet Name"}</label>
-                  <input id="srNewSheetName" class="input" value="${ar ? `ملخص_${meta.name}` : `Rollup_${meta.name}`}" />
+                  <input id="srNewSheetName" class="input" value="${escapeHtml(ar ? `ملخص_${meta.name}` : `Rollup_${meta.name}`)}" />
                 </div>
               </div>
             </div>
@@ -2998,7 +3468,7 @@
                 </div>
                 <div class="form-group">
                   <label>${ar ? "اسم الشيت المستخرج الجديد" : "New Extracted Sheet Name"}</label>
-                  <input id="sfNewName" class="input" value="${ar ? `مستخرج_${meta.name}` : `Extracted_${meta.name}`}" />
+                  <input id="sfNewName" class="input" value="${escapeHtml(ar ? `مستخرج_${meta.name}` : `Extracted_${meta.name}`)}" />
                 </div>
               </div>
 
@@ -3311,7 +3781,7 @@
                 </div>
                 <div class="form-group hidden" id="crNewNameWrap">
                   <label>${ar ? "اسم الشيت الجديد" : "New Sheet Name"}</label>
-                  <input id="crNewName" class="input" value="${ar ? `تصنيف_${meta.name}` : `Tagged_${meta.name}`}" />
+                  <input id="crNewName" class="input" value="${escapeHtml(ar ? `تصنيف_${meta.name}` : `Tagged_${meta.name}`)}" />
                 </div>
               </div>
             </div>
@@ -3856,14 +4326,13 @@
     }
     $("msAccountBtn").addEventListener("click", openMicrosoftAccountModal);
 
-    $("navOverviewBtn").addEventListener("click", () => {
-      if (state.workbook && state.workbook.loaded) {
-        renderOverview();
-        switchView("overview");
-      } else {
-        switchView("welcome");
-      }
-    });
+    $("navOverviewBtn").addEventListener("click", () => openView("overview"));
+    if ($("navCrossAnalyticsBtn")) {
+      $("navCrossAnalyticsBtn").addEventListener("click", () => openView("cross_analytics"));
+    }
+    if ($("overviewCrossAnalyticsBtn")) {
+      $("overviewCrossAnalyticsBtn").addEventListener("click", () => openView("cross_analytics"));
+    }
 
     $("addSheetSidebarBtn").addEventListener("click", () => {
       if (!state.workbook || !state.workbook.loaded) {
@@ -3953,14 +4422,18 @@
         title: t("deleteSelected"),
         message: `${t("confirmDelete")} (${ids.length})`,
         onConfirm: async () => {
-          const res = await api(`/api/sheet/${encodeURIComponent(state.activeSheet)}/rows/delete`, {
-            method: "POST",
-            body: { row_ids: ids },
-          });
-          if (res.workbook) state.workbook = res.workbook;
-          st.selectedIds.clear();
-          showToast(t("deletedSuccess"));
-          fetchAndRenderSheetTable();
+          try {
+            const res = await api(`/api/sheet/${encodeURIComponent(state.activeSheet)}/rows/delete`, {
+              method: "POST",
+              body: { row_ids: ids },
+            });
+            if (res.workbook) state.workbook = res.workbook;
+            st.selectedIds.clear();
+            showToast(t("deletedSuccess"));
+            fetchAndRenderSheetTable();
+          } catch (err) {
+            showToast(err.message, "error");
+          }
         },
       });
     });
@@ -3973,14 +4446,22 @@
 
     // Undo / Redo
     $("undoBtn").addEventListener("click", async () => {
-      const res = await api(`/api/sheet/${encodeURIComponent(state.activeSheet)}/undo`, { method: "POST" });
-      if (res.workbook) state.workbook = res.workbook;
-      fetchAndRenderSheetTable();
+      try {
+        const res = await api(`/api/sheet/${encodeURIComponent(state.activeSheet)}/undo`, { method: "POST" });
+        if (res.workbook) state.workbook = res.workbook;
+        fetchAndRenderSheetTable();
+      } catch (err) {
+        showToast(err.message, "error");
+      }
     });
     $("redoBtn").addEventListener("click", async () => {
-      const res = await api(`/api/sheet/${encodeURIComponent(state.activeSheet)}/redo`, { method: "POST" });
-      if (res.workbook) state.workbook = res.workbook;
-      fetchAndRenderSheetTable();
+      try {
+        const res = await api(`/api/sheet/${encodeURIComponent(state.activeSheet)}/redo`, { method: "POST" });
+        if (res.workbook) state.workbook = res.workbook;
+        fetchAndRenderSheetTable();
+      } catch (err) {
+        showToast(err.message, "error");
+      }
     });
 
     // Dropdowns
@@ -4087,13 +4568,13 @@
     $("runPivotBtn").addEventListener("click", runPivot);
     $("exportPivotCsvBtn").addEventListener("click", exportPivotCsv);
 
-    // Chart Studio Controls
-    ["chartTypeSelect", "chartXSelect", "chartAggSelect", "chartYSelect"].forEach((id) => {
-      ["change", "input"].forEach((evt) => {
-        $(id).addEventListener(evt, () => {
-          $("chartYSelect").disabled = $("chartAggSelect").value === "count";
-          renderStudioChart();
-        });
+    // Chart Studio Controls (only 'change' on <select> elements to avoid duplicate requests)
+    ["chartTypeSelect", "chartXSelect", "chartSeriesSelect", "chartAggSelect", "chartYSelect"].forEach((id) => {
+      const el = $(id);
+      if (!el) return;
+      el.addEventListener("change", () => {
+        syncChartStudioControlsVisibility();
+        renderStudioChart();
       });
     });
     $("downloadChartPngBtn").addEventListener("click", () => {
@@ -4249,6 +4730,8 @@
       clearTimeout(resizeTimer);
       resizeTimer = setTimeout(() => {
         if (state.view === "overview" && state.workbook) renderOverviewChart();
+        if (state.view === "cross_analytics" && window.CrossAnalyticsUI) window.CrossAnalyticsUI.rerenderCharts();
+        if (state.view === "sheet" && state.activeTab === "dashboard" && window.SmartDashboardUI) window.SmartDashboardUI.rerenderCharts();
         if (state.view === "sheet" && state.activeTab === "charts") renderStudioChart();
         if (state.view === "sheet" && state.activeTab === "pivot" && state.lastPivotResult) {
           renderPivotChart(state.lastPivotResult);
@@ -4256,6 +4739,33 @@
       }, 150);
     });
   }
+
+  // Expose SheetStudioApp helper API for modular v2 UIs
+  window.SheetStudioApp = {
+    state,
+    t,
+    api,
+    escapeHtml,
+    fmtNum,
+    showToast,
+    openModal,
+    closeModal,
+    openConfirmModal,
+    openPromptModal,
+    setLoading,
+    svgIcon,
+    refreshAfterWorkbookMutation,
+    openSheet: openSheetPage,
+    openView,
+    switchSheetTab,
+    loadSheetTable: fetchAndRenderSheetTable,
+    getSheetState,
+    getSheetMeta,
+    getActiveSheetMeta: () => getSheetMeta(state.activeSheet),
+    formatCellDisplay,
+    formatMetricDisplay,
+    triggerSheetExport,
+  };
 
   // --- Bootstrap ---
 

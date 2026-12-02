@@ -25,5 +25,16 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
-      - name: Run unit & integration tests
+      - name: Run Python unit & integration tests
         run: python -m unittest discover -s tests -v
+
+      - name: Set up Node.js (browser engine tests)
+        if: hashFiles('tests/js/**/*.js', 'tests/js/**/*.mjs', 'tests/js/**/*.cjs') != ''
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Run JavaScript tests (node --test)
+        if: hashFiles('tests/js/**/*.js', 'tests/js/**/*.mjs', 'tests/js/**/*.cjs') != ''
+        shell: bash
+        run: find tests/js -type f \( -name '*.js' -o -name '*.mjs' -o -name '*.cjs' \) -print0 | sort -z | xargs -0 node --test

@@ -38,6 +38,33 @@ def _has_arabic(text: str) -> bool:
     return bool(ARABIC_RE.search(text or ""))
 
 
+MAX_SHEET_NAME_LEN = 31
+ILLEGAL_SHEET_CHARS_RE = re.compile(r"[\[\]:\*\?/\\]")
+NUMERIC_TYPES = frozenset({"number", "integer", "currency", "percentage"})
+RATE_COL_RE = re.compile(r"(%|٪|نسبة|معدل|\brate\b|\bratio\b|discount|خصم|percent|pct|margin|هامش)", re.IGNORECASE)
+
+# Arabic-Indic & Persian digits, Arabic decimal (٫) and thousands (٬) separators
+_DIGIT_TRANS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹٫٬", "01234567890123456789.,")
+_CURRENCY_TOKEN = r"(?:US\$|\$|€|£|¥|USD|SAR|IQD|AED|EUR|GBP|د\.ع|ر\.س|د\.إ)"
+_CURRENCY_CODE_HYPHEN_RE = re.compile(r"^(?:USD|SAR|IQD|AED|EUR|GBP)\s*-", re.IGNORECASE)
+_NUMBER_BODY_RE = re.compile(
+    rf"^(?P<s1>[-+]?)\s*(?:{_CURRENCY_TOKEN})?\s*(?P<s2>[-+]?)(?P<num>\d[\d.,]*|\.\d+)\s*(?:{_CURRENCY_TOKEN})?$",
+    re.IGNORECASE,
+)
+_SCI_RE = re.compile(r"^[-+]?\d+(\.\d+)?[eE][-+]?\d+$")
+
+
+def _is_numeric_type(ctype: Optional[str]) -> bool:
+    return ctype in NUMERIC_TYPES
+
+
+def is_rate_column(col_name: str, fmt: Optional[dict[str, Any]] = None) -> bool:
+    """True for percentage / rate / discount columns where SUM is meaningless (use AVG)."""
+    if fmt and fmt.get("type") == "percentage":
+        return True
+    return bool(RATE_COL_RE.search(str(col_name or "")))
+
+
 def _to_number(val: Any) -> Optional[float]:
     if val is None or isinstance(val, bool):
         return None
@@ -48,24 +75,52 @@ def _to_number(val: Any) -> Optional[float]:
     s = str(val).strip()
     if not s:
         return None
+    # Convert Arabic-Indic / Persian digits FIRST so "٠٧٧٠..." phone numbers are also protected
+    s = s.translate(_DIGIT_TRANS)
     # Preserve leading-zero identifiers / phone numbers (e.g. "07701012017") as text
     if re.fullmatch(r"0\d+", s):
         return None
-    # Strip common currency symbols, thousands separators, and percent sign
-    cleaned = s.replace(",", "").replace("٬", "").replace("$", "").replace("€", "").replace("£", "").replace("د.ع", "").replace("ر.س", "").replace("SAR", "").replace("USD", "").replace("IQD", "").strip()
-    is_pct = cleaned.endswith("%")
-    if is_pct:
-        cleaned = cleaned[:-1].strip()
-    # Convert Arabic-Indic digits to Western digits
-    trans = str.maketrans("٠١٢٣٤٥٦٧٨٩٫", "0123456789.")
-    cleaned = cleaned.translate(trans)
-    try:
-        num = float(cleaned)
+    # Accounting negatives: (1,200) -> -1200
+    negative_parens = False
+    if len(s) > 2 and s.startswith("(") and s.endswith(")"):
+        s = s[1:-1].strip()
+        negative_parens = True
+    # A single trailing percent sign is allowed; the number is returned as displayed (15% -> 15)
+    if s.endswith("%") or s.endswith("٪"):
+        s = s[:-1].strip()
+    if "%" in s or "٪" in s or not s:
+        return None
+    # "USD-20" / "SAR-7" style identifiers are codes, not negative amounts
+    if _CURRENCY_CODE_HYPHEN_RE.match(s):
+        return None
+    if _SCI_RE.match(s):
+        try:
+            num = float(s)
+        except ValueError:
+            return None
         if math.isnan(num) or math.isinf(num):
             return None
-        return num
+        return -num if negative_parens else num
+    m = _NUMBER_BODY_RE.match(s)
+    if not m:
+        return None
+    if m.group("s1") and m.group("s2"):
+        return None
+    body = m.group("num")
+    if "," in body:
+        # Only strip commas when they are proper thousands groups (1,234 / 12,345,678.90)
+        if not re.fullmatch(r"\d{1,3}(,\d{3})+(\.\d+)?", body):
+            return None
+        body = body.replace(",", "")
+    try:
+        num = float(body)
     except ValueError:
         return None
+    if math.isnan(num) or math.isinf(num):
+        return None
+    if (m.group("s1") or m.group("s2")) == "-":
+        num = -num
+    return -num if negative_parens else num
 
 
 def _normalize_cell_value(val: Any) -> Any:
@@ -198,11 +253,36 @@ class SheetData:
     columns: list[str]
     rows: list[dict[str, Any]]  # Each row has {"_id": int, "values": {col: val}}
     next_id: int = 1
-    undo_stack: list[tuple[list[str], list[dict[str, Any]]]] = field(default_factory=list)
-    redo_stack: list[tuple[list[str], list[dict[str, Any]]]] = field(default_factory=list)
+    undo_stack: list[dict[str, Any]] = field(default_factory=list)
+    redo_stack: list[dict[str, Any]] = field(default_factory=list)
+    # Per-column ColumnFormatSpec (see backend/column_formats.py)
+    column_formats: dict[str, dict[str, Any]] = field(default_factory=dict)
+    is_dashboard: bool = False
+    dashboard_payload: Optional[dict[str, Any]] = None
 
-    def push_undo(self) -> None:
-        self.undo_stack.append((copy.deepcopy(self.columns), copy.deepcopy(self.rows)))
+    # --- Undo / Redo snapshots (columns + rows + formats + dashboard flags) ---
+
+    def snapshot(self) -> dict[str, Any]:
+        return {
+            "columns": copy.deepcopy(self.columns),
+            "rows": copy.deepcopy(self.rows),
+            "column_formats": copy.deepcopy(self.column_formats),
+            "is_dashboard": self.is_dashboard,
+            "dashboard_payload": copy.deepcopy(self.dashboard_payload),
+            "next_id": self.next_id,
+        }
+
+    def _restore(self, snap: dict[str, Any]) -> None:
+        self.columns = snap["columns"]
+        self.rows = snap["rows"]
+        self.column_formats = snap.get("column_formats", {})
+        self.is_dashboard = bool(snap.get("is_dashboard", False))
+        self.dashboard_payload = snap.get("dashboard_payload")
+        self.next_id = max(int(snap.get("next_id", 1)), self.next_id)
+
+    def push_undo(self, snap: Optional[dict[str, Any]] = None) -> None:
+        """Record an undo step. Pass a snapshot taken *before* mutating to only record real changes."""
+        self.undo_stack.append(snap if snap is not None else self.snapshot())
         if len(self.undo_stack) > MAX_HISTORY:
             self.undo_stack.pop(0)
         self.redo_stack.clear()
@@ -210,18 +290,31 @@ class SheetData:
     def undo(self) -> bool:
         if not self.undo_stack:
             return False
-        self.redo_stack.append((copy.deepcopy(self.columns), copy.deepcopy(self.rows)))
-        self.columns, self.rows = self.undo_stack.pop()
+        self.redo_stack.append(self.snapshot())
+        self._restore(self.undo_stack.pop())
         return True
 
     def redo(self) -> bool:
         if not self.redo_stack:
             return False
-        self.undo_stack.append((copy.deepcopy(self.columns), copy.deepcopy(self.rows)))
-        self.columns, self.rows = self.redo_stack.pop()
+        self.undo_stack.append(self.snapshot())
+        self._restore(self.redo_stack.pop())
         return True
 
-    def infer_column_types(self) -> dict[str, str]:
+    def numeric_columns(self) -> list[str]:
+        types = self.infer_column_types()
+        return [c for c in self.columns if _is_numeric_type(types.get(c))]
+
+    def infer_column_types(self, apply_formats: bool = True) -> dict[str, str]:
+        """Infer column types; explicit `column_formats` types override inference."""
+        raw = self._infer_raw_column_types()
+        if apply_formats and self.column_formats:
+            for col, fmt in self.column_formats.items():
+                if col in raw and isinstance(fmt, dict) and fmt.get("type"):
+                    raw[col] = str(fmt["type"])
+        return raw
+
+    def _infer_raw_column_types(self) -> dict[str, str]:
         types: dict[str, str] = {}
         sample_rows = self.rows[:400]
         for col in self.columns:
@@ -249,10 +342,13 @@ class SheetData:
 
     def summary_meta(self) -> dict[str, Any]:
         col_types = self.infer_column_types()
-        numeric_cols = [c for c, t in col_types.items() if t == "number"]
+        numeric_cols = [c for c in self.columns if _is_numeric_type(col_types.get(c))]
         # Pick an insightful low-cardinality categorical column for default Pivot / Chart X-axis
         recommended_group = self.columns[0] if self.columns else None
-        text_cols = [c for c in self.columns if col_types.get(c) not in ("number", "email")]
+        text_cols = [
+            c for c in self.columns
+            if not _is_numeric_type(col_types.get(c)) and col_types.get(c) != "email"
+        ]
         if text_cols:
             recommended_group = text_cols[0]
             total = max(len(self.rows), 1)
@@ -295,6 +391,8 @@ class SheetData:
             "sample_row": sample_row,
             "can_undo": len(self.undo_stack) > 0,
             "can_redo": len(self.redo_stack) > 0,
+            "column_formats": copy.deepcopy({c: f for c, f in self.column_formats.items() if c in self.columns}),
+            "is_dashboard": self.is_dashboard,
         }
 
 
@@ -312,6 +410,10 @@ def _detect_header_index(raw_rows: list[list[Any]]) -> int:
         str_cnt = sum(1 for c in non_empty if isinstance(c, str) and _to_number(c) is None)
         # Prefer rows with multiple non-empty string headers
         score = len(non_empty) * 2.0 + str_cnt * 1.5 - idx * 0.25
+        # A row repeating one identical value across many cells is a (merged) banner, not a header
+        distinct = {str(c).strip().lower() for c in non_empty}
+        if len(non_empty) > 1 and len(distinct) == 1:
+            score -= len(non_empty) * 3.0
         # Penalize single-cell title banners if a richer row follows soon after
         if len(non_empty) == 1 and idx + 1 < max_scan:
             next_non_empty = sum(1 for c in raw_rows[idx + 1] if c not in (None, ""))
@@ -340,7 +442,18 @@ def _make_unique_headers(raw_header: list[Any], width: int) -> list[str]:
     return headers
 
 
-def _build_sheet_from_grid(name: str, raw_rows: list[list[Any]]) -> SheetData:
+def _build_sheet_from_grid(
+    name: str,
+    raw_rows: list[list[Any]],
+    detect_rows: Optional[list[list[Any]]] = None,
+    format_grid: Optional[list[list[Optional[str]]]] = None,
+) -> SheetData:
+    """Build a SheetData from a raw cell grid.
+
+    `detect_rows` is the grid *before* merged-cell propagation; header detection is scored on
+    it so a merged title banner (copied across every cell of its range) is not mistaken for a
+    header row. `format_grid` holds Excel number formats used to seed `column_formats`.
+    """
     # Trim trailing completely empty rows
     while raw_rows and all(c in (None, "") for c in raw_rows[-1]):
         raw_rows.pop()
@@ -348,7 +461,7 @@ def _build_sheet_from_grid(name: str, raw_rows: list[list[Any]]) -> SheetData:
     if not raw_rows:
         return SheetData(name=name, columns=["Column 1"], rows=[], next_id=1)
 
-    header_idx = _detect_header_index(raw_rows)
+    header_idx = _detect_header_index(detect_rows[: len(raw_rows)] if detect_rows else raw_rows)
     header_row = raw_rows[header_idx]
     data_rows = raw_rows[header_idx + 1 :]
 
@@ -377,7 +490,85 @@ def _build_sheet_from_grid(name: str, raw_rows: list[list[Any]]) -> SheetData:
         rows.append({"_id": next_id, "values": values})
         next_id += 1
 
-    return SheetData(name=name, columns=columns, rows=rows, next_id=next_id)
+    column_formats: dict[str, dict[str, Any]] = {}
+    if format_grid:
+        from backend.column_formats import spec_from_excel_number_format
+
+        fmt_rows = format_grid[header_idx + 1 : header_idx + 1 + 200]
+        val_rows = data_rows[:200]
+        for i, col in enumerate(columns):
+            tally: dict[str, int] = {}
+            sample_val: Any = None
+            for raw, frow in zip(val_rows, fmt_rows):
+                v = raw[i] if i < len(raw) else None
+                f = frow[i] if i < len(frow) else None
+                if v in (None, "") or not f or f == "General" or isinstance(v, str):
+                    continue
+                tally[f] = tally.get(f, 0) + 1
+                if sample_val is None:
+                    sample_val = v
+            if tally:
+                best_fmt = max(tally.items(), key=lambda kv: kv[1])[0]
+                spec = spec_from_excel_number_format(best_fmt, sample_val)
+                if spec:
+                    column_formats[col] = spec
+
+    return SheetData(name=name, columns=columns, rows=rows, next_id=next_id, column_formats=column_formats)
+
+
+def sanitize_sheet_name(name: str) -> str:
+    """Make a string a legal Excel worksheet title (no []:*?/\\, no edge apostrophes, <= 31 chars)."""
+    clean = ILLEGAL_SHEET_CHARS_RE.sub("_", str(name or "")).strip()
+    clean = re.sub(r"[\x00-\x1f]", "", clean).strip("'").strip()
+    return clean[:MAX_SHEET_NAME_LEN].strip()
+
+
+def validate_sheet_name(name: str) -> str:
+    """Validate a user-supplied sheet name and return the trimmed value, or raise ValueError."""
+    clean = (name or "").strip()
+    if not clean:
+        raise ValueError("Sheet name cannot be empty.")
+    if ILLEGAL_SHEET_CHARS_RE.search(clean):
+        raise ValueError("Sheet name cannot contain any of these characters: [ ] : * ? / \\")
+    if clean.startswith("'") or clean.endswith("'"):
+        raise ValueError("Sheet name cannot start or end with an apostrophe (').")
+    if re.search(r"[\x00-\x1f]", clean):
+        raise ValueError("Sheet name cannot contain control characters.")
+    if len(clean) > MAX_SHEET_NAME_LEN:
+        raise ValueError(f"Sheet name cannot exceed {MAX_SHEET_NAME_LEN} characters (Excel limit).")
+    if clean.lower() == "history":
+        raise ValueError("'History' is a reserved sheet name in Excel.")
+    return clean
+
+
+def _xlrd_cell_value(cell: Any, datemode: int) -> Any:
+    ctype = cell.ctype
+    if ctype == xlrd.XL_CELL_DATE:
+        try:
+            return xlrd.xldate_as_datetime(cell.value, datemode)
+        except Exception:  # pragma: no cover - corrupt serial
+            return cell.value
+    if ctype == xlrd.XL_CELL_BOOLEAN:
+        return bool(cell.value)
+    if ctype == xlrd.XL_CELL_ERROR:
+        return xlrd.error_text_from_code.get(cell.value, "#ERROR!")
+    if ctype in (xlrd.XL_CELL_EMPTY, xlrd.XL_CELL_BLANK):
+        return None
+    return cell.value
+
+
+def _sniff_csv_delimiter(text: str) -> str:
+    sample = text[:16384]
+    try:
+        dialect = csv.Sniffer().sniff(sample, delimiters=",;\t|")
+        delim = dialect.delimiter
+    except csv.Error:
+        return ","
+    if delim == ",":
+        return ","
+    # Sanity check: the sniffed delimiter must actually appear on the first line
+    first_line = sample.splitlines()[0] if sample.splitlines() else ""
+    return delim if delim in first_line else ","
 
 
 def parse_excel_bytes(data: bytes, file_format: str, filename: str = "workbook.xlsx") -> dict[str, SheetData]:
@@ -398,16 +589,22 @@ def parse_excel_bytes(data: bytes, file_format: str, filename: str = "workbook.x
                         for c in range(merged.min_col, merged.max_col + 1):
                             merged_values[(r, c)] = top_left
 
+                unfilled_rows: list[list[Any]] = []
                 raw_rows: list[list[Any]] = []
-                for r_idx, row in enumerate(ws.iter_rows(values_only=True), start=1):
-                    row_list = list(row)
+                format_grid: list[list[Optional[str]]] = []
+                for r_idx, row in enumerate(ws.iter_rows(), start=1):
+                    row_list = [c.value for c in row]
+                    format_grid.append([getattr(c, "number_format", None) for c in row])
+                    unfilled_rows.append(list(row_list))
                     if merged_values:
                         for c_idx in range(1, len(row_list) + 1):
                             if row_list[c_idx - 1] is None and (r_idx, c_idx) in merged_values:
                                 row_list[c_idx - 1] = merged_values[(r_idx, c_idx)]
                     raw_rows.append(row_list)
 
-                sheets[sheet_name] = _build_sheet_from_grid(sheet_name, raw_rows)
+                sheets[sheet_name] = _build_sheet_from_grid(
+                    sheet_name, raw_rows, detect_rows=unfilled_rows, format_grid=format_grid
+                )
         finally:
             wb.close()
 
@@ -421,12 +618,7 @@ def parse_excel_bytes(data: bytes, file_format: str, filename: str = "workbook.x
             for r_idx in range(sh.nrows):
                 row_vals = []
                 for c_idx in range(sh.ncols):
-                    cell = sh.cell(r_idx, c_idx)
-                    if cell.ctype == xlrd.XL_CELL_DATE:
-                        dt = xlrd.xldate_as_datetime(cell.value, book.datemode)
-                        row_vals.append(dt)
-                    else:
-                        row_vals.append(cell.value)
+                    row_vals.append(_xlrd_cell_value(sh.cell(r_idx, c_idx), book.datemode))
                 raw_rows.append(row_vals)
             sheets[sheet_name] = _build_sheet_from_grid(sheet_name, raw_rows)
 
@@ -440,9 +632,9 @@ def parse_excel_bytes(data: bytes, file_format: str, filename: str = "workbook.x
                 continue
         if text is None:
             raise ValueError("Unable to decode CSV file encoding.")
-        reader = csv.reader(io.StringIO(text))
+        reader = csv.reader(io.StringIO(text), delimiter=_sniff_csv_delimiter(text))
         raw_rows = [list(r) for r in reader]
-        stem = Path(filename).stem or "Sheet1"
+        stem = sanitize_sheet_name(Path(filename).stem or "Sheet1") or "Sheet1"
         sheets[stem] = _build_sheet_from_grid(stem, raw_rows)
 
     else:
@@ -654,18 +846,24 @@ class WorkbookStore:
             rows = filtered
 
         if sort_by and sort_by in sheet.columns:
-            reverse = sort_dir.lower() == "desc"
+            reverse = (sort_dir or "asc").lower() == "desc"
 
-            def sort_key(r: dict[str, Any]) -> tuple[int, int, Any]:
+            def is_blank(r: dict[str, Any]) -> bool:
                 v = r["values"].get(sort_by)
-                if v in ("", None):
-                    return (1, 0, "")
+                return v is None or (isinstance(v, str) and v.strip() == "")
+
+            def sort_key(r: dict[str, Any]) -> tuple[int, Any]:
+                v = r["values"].get(sort_by)
                 num = _to_number(v)
                 if num is not None:
-                    return (0, 0, num)
-                return (0, 1, str(v).lower())
+                    return (0, num)
+                return (1, str(v).lower())
 
-            rows.sort(key=sort_key, reverse=reverse)
+            # Blank / empty cells always stay LAST regardless of direction
+            filled = [r for r in rows if not is_blank(r)]
+            blanks = [r for r in rows if is_blank(r)]
+            filled.sort(key=sort_key, reverse=reverse)
+            rows = filled + blanks
         return rows
 
     def query_sheet(
@@ -687,7 +885,7 @@ class WorkbookStore:
             col_types = sheet.infer_column_types()
             filtered_totals: dict[str, dict[str, Any]] = {}
             for col in sheet.columns:
-                if col_types.get(col) == "number":
+                if _is_numeric_type(col_types.get(col)):
                     nums = [_to_number(r["values"].get(col)) for r in rows]
                     valid = [n for n in nums if n is not None]
                     if valid:
@@ -738,10 +936,11 @@ class WorkbookStore:
             target = next((r for r in sheet.rows if r["_id"] == row_id), None)
             if target is None:
                 raise KeyError(f"Row {row_id} not found.")
+            new_vals = {col: _coerce_input_value(values[col]) for col in sheet.columns if col in values}
+            if all(target["values"].get(c) == v and type(target["values"].get(c)) is type(v) for c, v in new_vals.items()):
+                return target  # no-op: keep redo history intact
             sheet.push_undo()
-            for col in sheet.columns:
-                if col in values:
-                    target["values"][col] = _coerce_input_value(values[col])
+            target["values"].update(new_vals)
             self.dirty = True
             return target
 
@@ -753,8 +952,12 @@ class WorkbookStore:
             target = next((r for r in sheet.rows if r["_id"] == row_id), None)
             if target is None:
                 raise KeyError(f"Row {row_id} not found.")
+            new_val = _coerce_input_value(value)
+            old_val = target["values"].get(column)
+            if old_val == new_val and type(old_val) is type(new_val):
+                return target  # no-op: keep redo history intact
             sheet.push_undo()
-            target["values"][column] = _coerce_input_value(value)
+            target["values"][column] = new_val
             self.dirty = True
             return target
 
@@ -775,14 +978,13 @@ class WorkbookStore:
         with self._lock:
             sheet = self._get_sheet(sheet_name)
             id_set = set(row_ids)
-            before = len(sheet.rows)
-            if not id_set:
+            if not id_set or not any(r["_id"] in id_set for r in sheet.rows):
                 return 0
+            before = len(sheet.rows)
             sheet.push_undo()
             sheet.rows = [r for r in sheet.rows if r["_id"] not in id_set]
             deleted = before - len(sheet.rows)
-            if deleted:
-                self.dirty = True
+            self.dirty = True
             return deleted
 
     # --- Column Operations ---
@@ -838,6 +1040,8 @@ class WorkbookStore:
             sheet.columns[idx] = new_clean
             for row in sheet.rows:
                 row["values"][new_clean] = row["values"].pop(old_name, "")
+            if old_name in sheet.column_formats:
+                sheet.column_formats[new_clean] = sheet.column_formats.pop(old_name)
             self.dirty = True
             return sheet.summary_meta()
 
@@ -852,17 +1056,21 @@ class WorkbookStore:
             sheet.columns.remove(col_name)
             for row in sheet.rows:
                 row["values"].pop(col_name, None)
+            sheet.column_formats.pop(col_name, None)
             self.dirty = True
             return sheet.summary_meta()
 
     # --- Sheet Management Operations ---
 
+    def _sheet_name_taken(self, name: str, ignore: Optional[str] = None) -> bool:
+        """Excel sheet names are case-insensitive: 'Sales' and 'SALES' collide."""
+        low = name.lower()
+        return any(k.lower() == low for k in self.sheets if k != ignore)
+
     def create_sheet(self, name: str, columns: list[str]) -> dict[str, Any]:
         with self._lock:
-            clean = name.strip()
-            if not clean:
-                raise ValueError("Sheet name cannot be empty.")
-            if clean in self.sheets:
+            clean = validate_sheet_name(name)
+            if self._sheet_name_taken(clean):
                 raise ValueError(f"Sheet '{clean}' already exists.")
             cols = [c.strip() for c in columns if c and c.strip()] or ["Column 1", "Column 2"]
             # Deduplicate columns
@@ -875,13 +1083,11 @@ class WorkbookStore:
         with self._lock:
             if old_name not in self.sheets:
                 raise KeyError(f"Sheet '{old_name}' not found.")
-            clean = new_name.strip()
-            if not clean:
-                raise ValueError("New sheet name cannot be empty.")
-            if clean != old_name and clean in self.sheets:
-                raise ValueError(f"Sheet '{clean}' already exists.")
+            clean = validate_sheet_name(new_name)
             if clean == old_name:
                 return self.get_workbook_overview()
+            if self._sheet_name_taken(clean, ignore=old_name):
+                raise ValueError(f"Sheet '{clean}' already exists.")
 
             new_dict: dict[str, SheetData] = {}
             for k, v in self.sheets.items():
@@ -897,18 +1103,21 @@ class WorkbookStore:
     def duplicate_sheet(self, source_name: str, new_name: Optional[str] = None) -> dict[str, Any]:
         with self._lock:
             src = self._get_sheet(source_name)
-            default_suffix = "(نسخة)" if _has_arabic(source_name) else "(Copy)"
-            candidate = (new_name or f"{source_name} {default_suffix}").strip()
-            base = candidate
-            idx = 2
-            while candidate in self.sheets:
-                candidate = f"{base} {idx}"
-                idx += 1
+            if new_name and new_name.strip():
+                candidate = validate_sheet_name(new_name)
+                if self._sheet_name_taken(candidate):
+                    raise ValueError(f"Sheet '{candidate}' already exists.")
+            else:
+                default_suffix = "(نسخة)" if _has_arabic(source_name) else "(Copy)"
+                candidate = self._unique_sheet_name(f"{source_name} {default_suffix}")
             cloned = SheetData(
                 name=candidate,
                 columns=copy.deepcopy(src.columns),
                 rows=copy.deepcopy(src.rows),
                 next_id=src.next_id,
+                column_formats=copy.deepcopy(src.column_formats),
+                is_dashboard=src.is_dashboard,
+                dashboard_payload=copy.deepcopy(src.dashboard_payload),
             )
             self.sheets[candidate] = cloned
             self.dirty = True
@@ -942,22 +1151,23 @@ class WorkbookStore:
             flags = 0 if match_case else re.IGNORECASE
             pattern = re.compile(re.escape(find_text), flags)
 
+            replacement = "" if replace_text is None else str(replace_text)
             replaced_cells = 0
-            sheet.push_undo()
+            snap = sheet.snapshot()
             for row in sheet.rows:
                 for col in target_cols:
                     val = row["values"].get(col)
                     if val in ("", None):
                         continue
                     s = str(val)
-                    new_s, count = pattern.subn(replace_text, s)
+                    # Literal replacement: a function avoids re's template processing of "\1", "\g<0>", "\\"
+                    new_s, count = pattern.subn(lambda _m: replacement, s)
                     if count > 0:
                         row["values"][col] = _coerce_input_value(new_s)
                         replaced_cells += 1
             if replaced_cells > 0:
+                sheet.push_undo(snap)
                 self.dirty = True
-            else:
-                sheet.undo_stack.pop()
             return {"replaced_cells": replaced_cells}
 
     def remove_duplicates(self, sheet_name: str, subset_columns: Optional[list[str]] = None) -> dict[str, Any]:
@@ -984,7 +1194,7 @@ class WorkbookStore:
         with self._lock:
             sheet = self._get_sheet(sheet_name)
             changed = 0
-            sheet.push_undo()
+            snap = sheet.snapshot()
             for row in sheet.rows:
                 for col in sheet.columns:
                     val = row["values"].get(col)
@@ -994,9 +1204,8 @@ class WorkbookStore:
                             row["values"][col] = cleaned
                             changed += 1
             if changed > 0:
+                sheet.push_undo(snap)
                 self.dirty = True
-            else:
-                sheet.undo_stack.pop()
             return {"cleaned_cells": changed}
 
     def fill_empty(self, sheet_name: str, column: str, fill_value: Any) -> dict[str, Any]:
@@ -1005,16 +1214,15 @@ class WorkbookStore:
             if column not in sheet.columns:
                 raise KeyError(f"Column '{column}' not found.")
             coerced = _coerce_input_value(fill_value)
+            if coerced in ("", None) or not any(row["values"].get(column) in ("", None) for row in sheet.rows):
+                return {"filled_cells": 0}
             filled = 0
             sheet.push_undo()
             for row in sheet.rows:
                 if row["values"].get(column) in ("", None):
                     row["values"][column] = coerced
                     filled += 1
-            if filled > 0:
-                self.dirty = True
-            else:
-                sheet.undo_stack.pop()
+            self.dirty = True
             return {"filled_cells": filled}
 
     # --- Undo / Redo ---
@@ -1023,12 +1231,16 @@ class WorkbookStore:
         with self._lock:
             sheet = self._get_sheet(sheet_name)
             ok = sheet.undo()
+            if ok:
+                self.dirty = True
             return {"undone": ok, "sheet": sheet.summary_meta()}
 
     def redo(self, sheet_name: str) -> dict[str, Any]:
         with self._lock:
             sheet = self._get_sheet(sheet_name)
             ok = sheet.redo()
+            if ok:
+                self.dirty = True
             return {"redone": ok, "sheet": sheet.summary_meta()}
 
     # --- Analytics & Column Profiling ---
@@ -1076,7 +1288,7 @@ class WorkbookStore:
                     "median": None,
                 }
 
-                if ctype == "number":
+                if _is_numeric_type(ctype):
                     nums = [n for n in (_to_number(v) for v in non_empty) if n is not None]
                     if nums:
                         s_val = round(sum(nums), 4)
@@ -1093,6 +1305,8 @@ class WorkbookStore:
                                 "median": med_val,
                             }
                         )
+                        # Summing percentages / rates / discounts is meaningless -> headline AVG
+                        rate = is_rate_column(col, sheet.column_formats.get(col))
                         kpis.append(
                             {
                                 "column": col,
@@ -1101,11 +1315,17 @@ class WorkbookStore:
                                 "min": min_val,
                                 "max": max_val,
                                 "count": len(nums),
+                                "is_rate": rate,
+                                "agg": "avg" if rate else "sum",
+                                "value": avg_val if rate else s_val,
+                                "format": copy.deepcopy(sheet.column_formats.get(col)),
                             }
                         )
 
                 profiles.append(profile)
 
+            # Additive metrics first, averaged rate columns after them
+            kpis.sort(key=lambda k: 1 if k["is_rate"] else 0)
             completeness_overall = round((filled_cells / total_cells) * 100, 1) if total_cells else 100.0
             return {
                 "sheet_name": sheet.name,
@@ -1177,15 +1397,16 @@ class WorkbookStore:
                 )
 
             items.sort(key=lambda x: (-x["value"], x["label"]))
-            if limit and limit > 0:
-                items = items[:limit]
 
+            # Grand total and shares are computed across ALL groups BEFORE truncating to `limit`
             grand_total = sum(x["value"] for x in items) if agg_op in ("count", "sum") else None
             for it in items:
                 if grand_total and grand_total != 0:
                     it["share_pct"] = round((it["value"] / grand_total) * 100, 1)
                 else:
                     it["share_pct"] = None
+            if limit and limit > 0:
+                items = items[:limit]
 
             return {
                 "sheet_name": sheet.name,
@@ -1200,11 +1421,15 @@ class WorkbookStore:
     # --- Smart Cross-Sheet Operations (Lookup, Filter-to-Sheet, Compare, Rollup, Split/Combine) ---
 
     def _unique_sheet_name(self, base_name: str) -> str:
-        clean = re.sub(r"[\[\]:\*\?/\\]", "_", (base_name or "Sheet").strip())[:28] or "Sheet"
+        """Excel-safe (<= 31 chars, no []:*?/\\) name, unique case-insensitively in the workbook."""
+        clean = sanitize_sheet_name(base_name or "Sheet") or "Sheet"
+        if clean.lower() == "history":
+            clean = f"{clean}_1"
         candidate = clean
         idx = 2
-        while candidate in self.sheets:
-            candidate = f"{clean[:24]}_{idx}"
+        while self._sheet_name_taken(candidate):
+            suffix = f"_{idx}"
+            candidate = f"{clean[: MAX_SHEET_NAME_LEN - len(suffix)].rstrip()}{suffix}"
             idx += 1
         return candidate
 
@@ -1345,6 +1570,7 @@ class WorkbookStore:
                 columns=selected_cols,
                 rows=out_rows,
                 next_id=len(out_rows) + 1,
+                column_formats={c: copy.deepcopy(f) for c, f in src.column_formats.items() if c in selected_cols},
             )
             self.dirty = True
             return {
@@ -1516,9 +1742,18 @@ class WorkbookStore:
             buckets: dict[str, list[float]] = {}
             counts: dict[str, int] = {}
 
+            cond_op = (condition_op or "equals").lower()
+            has_condition = bool(
+                condition_col
+                and condition_col in det.columns
+                and (
+                    cond_op in ("empty", "not_empty")
+                    or (condition_val is not None and str(condition_val).strip() != "")
+                )
+            )
             for r in det.rows:
-                if condition_col and condition_col in det.columns and str(condition_val).strip() != "":
-                    if not self._matches_filter(r["values"].get(condition_col), condition_op, condition_val):
+                if has_condition:
+                    if not self._matches_filter(r["values"].get(condition_col), cond_op, condition_val):
                         continue
                 nk = self._norm_key(r["values"].get(detail_key))
                 if not nk:
@@ -1627,9 +1862,12 @@ class WorkbookStore:
                 cols = [c for c in (columns or []) if c in sheet.columns]
                 if len(cols) < 2:
                     raise ValueError("Select at least 2 columns to combine.")
-                out_name = (new_column_name or " + ".join(cols)).strip()
-                if out_name in sheet.columns:
-                    out_name = f"{out_name} (2)"
+                base_name = (new_column_name or " + ".join(cols)).strip() or " + ".join(cols)
+                out_name = base_name
+                dup_idx = 2
+                while out_name in sheet.columns:
+                    out_name = f"{base_name} ({dup_idx})"
+                    dup_idx += 1
                 sheet.push_undo()
                 sheet.columns.append(out_name)
                 for row in sheet.rows:
@@ -1760,6 +1998,7 @@ class WorkbookStore:
                     columns=list(src.columns),
                     rows=rows_copy,
                     next_id=len(rows_copy) + 1,
+                    column_formats=copy.deepcopy(src.column_formats),
                 )
                 created_names.append(s_name)
 
@@ -1846,13 +2085,99 @@ class WorkbookStore:
                 "workbook": self.get_workbook_overview(),
             }
 
+    # --- Column Data Type & Display Format ---
+
+    def get_sheet(self, sheet_name: str) -> SheetData:
+        with self._lock:
+            return self._get_sheet(sheet_name)
+
+    def preview_column_format(
+        self,
+        sheet_name: str,
+        column: str,
+        format_spec: dict[str, Any],
+        convert_values: bool = True,
+        on_error: str = "keep",
+        default_value: Any = "",
+        lang: str = "en",
+    ) -> dict[str, Any]:
+        from backend.column_formats import preview_column_format
+
+        with self._lock:
+            sheet = self._get_sheet(sheet_name)
+            return preview_column_format(sheet, column, format_spec, convert_values, on_error, default_value, lang)
+
+    def apply_column_formats(self, sheet_name: str, items: list[dict[str, Any]]) -> dict[str, Any]:
+        """Apply one or many {column, format, convert_values, on_error, default_value} as ONE undo step."""
+        from backend.column_formats import apply_column_format, normalize_format_spec
+
+        with self._lock:
+            sheet = self._get_sheet(sheet_name)
+            if not items:
+                raise ValueError("Provide a column and a format to apply.")
+            for it in items:  # validate everything before mutating
+                if it.get("column") not in sheet.columns:
+                    raise KeyError(f"Column '{it.get('column')}' not found.")
+                normalize_format_spec(it.get("format"))
+            snap = sheet.snapshot()
+            results = [
+                apply_column_format(
+                    sheet,
+                    it["column"],
+                    it["format"],
+                    bool(it.get("convert_values", True)),
+                    str(it.get("on_error") or "keep"),
+                    it.get("default_value", ""),
+                )
+                for it in items
+            ]
+            changed = snap["rows"] != sheet.rows or snap["column_formats"] != sheet.column_formats
+            if changed:
+                sheet.push_undo(snap)
+                self.dirty = True
+            first = results[0]
+            return {
+                "column": first["column"],
+                "format": first["format"],
+                "converted_count": sum(r["converted_count"] for r in results),
+                "failed_count": sum(r["failed_count"] for r in results),
+                "results": results,
+                "sheet": sheet.summary_meta(),
+                "workbook": self.get_workbook_overview(),
+            }
+
     # --- Export Helpers ---
 
-    def _write_styled_sheet(self, wb: openpyxl.Workbook, sheet: SheetData, is_first: bool) -> None:
+    @staticmethod
+    def _safe_unique_title(wb: openpyxl.Workbook, name: str, used: set[str]) -> str:
+        base = sanitize_sheet_name(name) or "Sheet"
+        candidate = base
+        idx = 2
+        while candidate.lower() in used:
+            suffix = f"_{idx}"
+            candidate = f"{base[: MAX_SHEET_NAME_LEN - len(suffix)]}{suffix}"
+            idx += 1
+        used.add(candidate.lower())
+        return candidate
+
+    def _write_styled_sheet(
+        self,
+        wb: openpyxl.Workbook,
+        sheet: SheetData,
+        is_first: bool,
+        used_titles: Optional[set[str]] = None,
+    ) -> None:
         ws = wb.active if is_first else wb.create_sheet()
-        # Excel sheet title max 31 chars, no []:*?/\
-        safe_title = re.sub(r"[\[\]:\*\?/\\]", "_", sheet.name)[:31] or "Sheet"
-        ws.title = safe_title
+        # Excel sheet title max 31 chars, no []:*?/\ and unique (case-insensitive) within the file
+        ws.title = self._safe_unique_title(wb, sheet.name, used_titles if used_titles is not None else set())
+
+        if sheet.is_dashboard and sheet.dashboard_payload:
+            from backend.dashboard_export import write_dashboard_worksheet
+
+            write_dashboard_worksheet(ws, sheet)
+            return
+
+        from backend.column_formats import excel_cell_value, get_excel_num_fmt
 
         # Detect RTL if Arabic is prominent in headers
         if any(_has_arabic(c) for c in sheet.columns):
@@ -1866,18 +2191,30 @@ class WorkbookStore:
 
         # Write headers
         for c_idx, col_name in enumerate(sheet.columns, start=1):
-            cell = ws.cell(row=1, column=c_idx, value=col_name)
+            cell = ws.cell(row=1, column=c_idx)
+            set_literal_cell_value(cell, col_name)
             cell.fill = header_fill
             cell.font = header_font
             cell.alignment = Alignment(horizontal="center", vertical="center")
             cell.border = cell_border
         ws.row_dimensions[1].height = 26
 
-        # Write rows
+        col_specs = [sheet.column_formats.get(c) for c in sheet.columns]
+        col_numfmts = [get_excel_num_fmt(spec) if spec else None for spec in col_specs]
+
+        # Write rows (native typed values + real Excel number formats; untrusted strings stay literal)
         for r_idx, row in enumerate(sheet.rows, start=2):
             for c_idx, col_name in enumerate(sheet.columns, start=1):
                 val = row["values"].get(col_name, "")
-                cell = ws.cell(row=r_idx, column=c_idx, value=val)
+                spec = col_specs[c_idx - 1]
+                cell = ws.cell(row=r_idx, column=c_idx)
+                out_val = excel_cell_value(val, spec) if spec else val
+                set_literal_cell_value(cell, out_val)
+                num_fmt = col_numfmts[c_idx - 1]
+                if num_fmt and num_fmt != "General" and out_val not in ("", None) and not isinstance(out_val, str):
+                    cell.number_format = num_fmt
+                elif spec and spec.get("type") == "text":
+                    cell.number_format = "@"
                 cell.border = cell_border
                 if r_idx % 2 == 1:
                     cell.fill = zebra_fill
@@ -1888,6 +2225,8 @@ class WorkbookStore:
             for row in sheet.rows[:200]:
                 v = row["values"].get(col_name, "")
                 max_len = max(max_len, len(str(v)))
+            if col_specs[c_idx - 1]:
+                max_len += 3  # room for currency symbols / separators
             ws.column_dimensions[get_column_letter(c_idx)].width = min(max(max_len + 4, 12), 45)
 
         ws.freeze_panes = "A2"
@@ -1900,7 +2239,7 @@ class WorkbookStore:
         with self._lock:
             sheet = self._get_sheet(sheet_name)
             wb = openpyxl.Workbook()
-            self._write_styled_sheet(wb, sheet, is_first=True)
+            self._write_styled_sheet(wb, sheet, is_first=True, used_titles=set())
             buf = io.BytesIO()
             wb.save(buf)
             return buf.getvalue()
@@ -1910,8 +2249,9 @@ class WorkbookStore:
             if not self.sheets:
                 raise ValueError("No workbook loaded.")
             wb = openpyxl.Workbook()
+            used: set[str] = set()
             for idx, sheet in enumerate(self.sheets.values()):
-                self._write_styled_sheet(wb, sheet, is_first=(idx == 0))
+                self._write_styled_sheet(wb, sheet, is_first=(idx == 0), used_titles=used)
             buf = io.BytesIO()
             wb.save(buf)
             return buf.getvalue()
@@ -1921,9 +2261,9 @@ class WorkbookStore:
             sheet = self._get_sheet(sheet_name)
             out = io.StringIO()
             writer = csv.writer(out)
-            writer.writerow(sheet.columns)
+            writer.writerow([csv_safe_value(c) for c in sheet.columns])
             for row in sheet.rows:
-                writer.writerow([row["values"].get(c, "") for c in sheet.columns])
+                writer.writerow([csv_safe_value(row["values"].get(c, "")) for c in sheet.columns])
             # UTF-8 with BOM ensures Microsoft Excel on Windows & macOS displays Arabic cleanly
             return out.getvalue().encode("utf-8-sig")
 
@@ -1932,3 +2272,39 @@ class WorkbookStore:
             sheet = self._get_sheet(sheet_name)
             payload = [row["values"] for row in sheet.rows]
             return json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")
+
+
+# --- Formula-injection guards (CSV / XLSX) ---
+
+_FORMULA_TRIGGERS = ("=", "+", "-", "@", "\t", "\r")
+
+
+def csv_safe_value(val: Any) -> Any:
+    """Neutralise spreadsheet formula injection in CSV output (OWASP CSV-injection guidance).
+
+    Strings starting with = + - @ TAB CR get a leading apostrophe, except genuine numbers
+    such as "-12.5" or "+964" which are left untouched.
+    """
+    if not isinstance(val, str) or not val:
+        return val
+    if val[0] in _FORMULA_TRIGGERS:
+        if val[0] in ("-", "+") and _to_number(val) is not None:
+            return val
+        return "'" + val
+    return val
+
+
+def set_literal_cell_value(cell: Any, val: Any) -> None:
+    """Assign a value to an openpyxl cell; strings are ALWAYS stored as literal text.
+
+    openpyxl turns any string beginning with "=" into a live formula. Workbook data is
+    untrusted, so such strings are forced back to the string data type.
+    """
+    if isinstance(val, str):
+        val = ILLEGAL_XML_CHARS_RE.sub("", val)
+    cell.value = val
+    if isinstance(val, str) and cell.data_type == "f":
+        cell.data_type = "s"
+
+
+ILLEGAL_XML_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")

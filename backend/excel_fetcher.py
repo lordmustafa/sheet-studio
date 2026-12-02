@@ -10,13 +10,21 @@ Supports:
 
 from __future__ import annotations
 
+import asyncio
 import base64
+import ipaddress
+import os
 import re
+import socket
 from dataclasses import dataclass
 from typing import Optional
 from urllib.parse import parse_qs, unquote, urlencode, urlparse, urlunparse
 
 import httpx
+
+MAX_DOWNLOAD_BYTES = 50 * 1024 * 1024  # 50 MB
+# Set SHEETSTUDIO_ALLOW_PRIVATE_URLS=1 to allow fetching from LAN / localhost (trusted setups only)
+ALLOW_PRIVATE_ENV = "SHEETSTUDIO_ALLOW_PRIVATE_URLS"
 
 XLSX_MAGIC = b"PK\x03\x04"
 XLSX_EMPTY_MAGIC = b"PK\x05\x06"
@@ -62,6 +70,105 @@ class FetchedWorkbook:
     provider: str  # "onedrive" | "sharepoint" | "graph" | "google_sheets" | "direct"
     graph_drive_id: Optional[str] = None
     graph_item_id: Optional[str] = None
+
+
+# --- SSRF protection & download size cap ---
+
+
+def _ip_is_blocked(ip: "ipaddress._BaseAddress") -> bool:
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
+        ip = ip.ipv4_mapped
+    return bool(
+        ip.is_private
+        or ip.is_loopback
+        or ip.is_link_local
+        or ip.is_multicast
+        or ip.is_reserved
+        or ip.is_unspecified
+        or (isinstance(ip, ipaddress.IPv4Address) and ip in ipaddress.ip_network("100.64.0.0/10"))
+    )
+
+
+def _private_urls_allowed() -> bool:
+    return os.environ.get(ALLOW_PRIVATE_ENV, "").strip().lower() in ("1", "true", "yes")
+
+
+def _blocked_target_error(host: str) -> ExcelFetchError:
+    return ExcelFetchError(
+        f"Refusing to fetch from private, loopback or link-local address: {host}",
+        code="BLOCKED_URL",
+        hint_ar="لا يُسمح بجلب الملفات من عناوين الشبكة المحلية أو الداخلية. استخدم رابطاً عاماً (OneDrive / SharePoint / Google Sheets) أو ارفع الملف مباشرة.",
+        hint_en="Links to private, loopback or link-local network addresses are blocked. Use a public link or upload the file directly.",
+        status_code=400,
+    )
+
+
+async def assert_public_host(host: str) -> None:
+    """Raise ExcelFetchError if `host` is (or resolves to) a private/loopback/link-local address."""
+    if _private_urls_allowed():
+        return
+    clean = (host or "").strip().strip("[]").rstrip(".").lower()
+    if not clean:
+        raise _blocked_target_error(host)
+    if clean == "localhost" or clean.endswith(".localhost") or clean.endswith(".local") or clean.endswith(".internal"):
+        raise _blocked_target_error(host)
+    try:
+        literal = ipaddress.ip_address(clean)
+    except ValueError:
+        literal = None
+    if literal is not None:
+        if _ip_is_blocked(literal):
+            raise _blocked_target_error(host)
+        return
+    try:
+        infos = await asyncio.get_running_loop().getaddrinfo(clean, None, type=socket.SOCK_STREAM)
+    except (socket.gaierror, OSError):
+        return  # unresolvable -> the HTTP request itself will fail with a network error
+    for info in infos:
+        try:
+            addr = ipaddress.ip_address(info[4][0].split("%", 1)[0])
+        except ValueError:
+            continue
+        if _ip_is_blocked(addr):
+            raise _blocked_target_error(host)
+
+
+async def _ssrf_request_hook(request: httpx.Request) -> None:
+    """httpx event hook: runs before EVERY request, including each redirect hop."""
+    await assert_public_host(request.url.host)
+
+
+def _too_large_error() -> ExcelFetchError:
+    mb = MAX_DOWNLOAD_BYTES // (1024 * 1024)
+    return ExcelFetchError(
+        f"Remote file exceeds the {mb} MB download limit.",
+        code="FILE_TOO_LARGE",
+        hint_ar=f"حجم الملف يتجاوز الحد الأقصى المسموح ({mb} ميغابايت).",
+        hint_en=f"The file is larger than the maximum allowed size ({mb} MB).",
+        status_code=413,
+    )
+
+
+async def _get_capped(client: httpx.AsyncClient, url: str, **kwargs: object) -> httpx.Response:
+    """GET with a streaming size cap; returns a fully-read Response (body <= MAX_DOWNLOAD_BYTES)."""
+    async with client.stream("GET", url, **kwargs) as resp:  # type: ignore[arg-type]
+        declared = resp.headers.get("content-length")
+        if declared and declared.isdigit() and int(declared) > MAX_DOWNLOAD_BYTES:
+            raise _too_large_error()
+        chunks: list[bytes] = []
+        total = 0
+        async for chunk in resp.aiter_bytes():
+            total += len(chunk)
+            if total > MAX_DOWNLOAD_BYTES:
+                raise _too_large_error()
+            chunks.append(chunk)
+        headers = [(k, v) for k, v in resp.headers.multi_items() if k.lower() not in ("content-encoding", "content-length", "transfer-encoding")]
+        return httpx.Response(
+            status_code=resp.status_code,
+            headers=headers,
+            content=b"".join(chunks),
+            request=resp.request,
+        )
 
 
 def encode_sharing_url(url: str) -> str:
@@ -259,10 +366,14 @@ async def fetch_via_ms_graph(url: str, access_token: str, timeout: float = 30.0)
         "Authorization": f"Bearer {access_token.strip()}",
         "Accept": "application/json",
     }
-    async with httpx.AsyncClient(follow_redirects=True, timeout=timeout) as client:
+    async with httpx.AsyncClient(
+        follow_redirects=True,
+        timeout=timeout,
+        event_hooks={"request": [_ssrf_request_hook]},
+    ) as client:
         # Step 1: Fetch DriveItem metadata (filename, driveId, itemId)
         meta_url = f"https://graph.microsoft.com/v1.0/shares/{share_id}/driveItem"
-        meta_resp = await client.get(meta_url, headers=headers)
+        meta_resp = await _get_capped(client, meta_url, headers=headers)
         if meta_resp.status_code in (401, 403):
             raise ExcelFetchError(
                 "Microsoft Graph authentication failed or lacks Files.Read permission.",
@@ -286,7 +397,8 @@ async def fetch_via_ms_graph(url: str, access_token: str, timeout: float = 30.0)
 
         # Step 2: Download raw Excel binary content
         content_url = f"https://graph.microsoft.com/v1.0/shares/{share_id}/driveItem/content"
-        content_resp = await client.get(
+        content_resp = await _get_capped(
+            client,
             content_url,
             headers={"Authorization": f"Bearer {access_token.strip()}"},
         )
@@ -346,6 +458,9 @@ async def fetch_excel_from_url(
             status_code=400,
         )
 
+    # SSRF guard: reject private / loopback / link-local targets before any network I/O
+    await assert_public_host(parsed.hostname or "")
+
     provider = detect_provider(clean_url)
 
     # If user is signed in with Microsoft Graph and URL is Microsoft-hosted, try Graph first!
@@ -360,11 +475,12 @@ async def fetch_excel_from_url(
         follow_redirects=True,
         timeout=timeout,
         headers=DEFAULT_HEADERS,
+        event_hooks={"request": [_ssrf_request_hook]},
     ) as client:
         # For 1drv.ms short links, also try resolving the redirect to discover resid/authkey
         if "1drv.ms" in parsed.netloc.lower():
             try:
-                probe = await client.get(clean_url, follow_redirects=True)
+                probe = await _get_capped(client, clean_url, follow_redirects=True)
                 final = str(probe.url)
                 if "onedrive.live.com" in final.lower():
                     f_parsed = urlparse(final)
@@ -378,12 +494,17 @@ async def fetch_excel_from_url(
                         extra = f"https://onedrive.live.com/download?{urlencode(dl_params)}"
                         if all(c[1] != extra for c in candidates):
                             candidates.append(("onedrive_resolved_resid", extra))
-            except httpx.HTTPError:
+            except (httpx.HTTPError, ExcelFetchError):
                 pass
 
         for _strategy, candidate_url in candidates:
             try:
-                resp = await client.get(candidate_url)
+                resp = await _get_capped(client, candidate_url)
+            except ExcelFetchError as exc:
+                if exc.code in ("BLOCKED_URL", "FILE_TOO_LARGE"):
+                    raise
+                last_error = exc.message
+                continue
             except httpx.TimeoutException:
                 last_error = "Connection timed out while downloading the Excel file."
                 continue

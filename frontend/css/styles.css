@@ -25,6 +25,7 @@
 }
 
 [data-theme="dark"] {
+  color-scheme: dark;
   --bg: #0b1120;
   --bg-subtle: #0f172a;
   --surface: #111c33;
@@ -43,6 +44,7 @@
 }
 
 [data-theme="light"] {
+  color-scheme: light;
   --bg: #f1f5f9;
   --bg-subtle: #f8fafc;
   --surface: #ffffff;
@@ -78,6 +80,18 @@ html, body {
   font-size: 14px;
   line-height: 1.55;
   -webkit-font-smoothing: antialiased;
+}
+
+input[type="checkbox"],
+input[type="radio"] {
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.data-table input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  vertical-align: middle;
 }
 
 .hidden { display: none !important; }
@@ -1077,23 +1091,24 @@ svg {
 /* Tabs */
 .tabs-bar {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 6px;
   border-bottom: 1px solid var(--border);
   padding-bottom: 10px;
-  overflow-x: auto;
 }
 
 .tab-btn {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
   border: 1px solid transparent;
   background: transparent;
   color: var(--text-muted);
-  padding: 8px 15px;
+  padding: 8px 13px;
   border-radius: var(--radius-sm);
   font-family: inherit;
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 700;
   cursor: pointer;
   white-space: nowrap;
@@ -1280,11 +1295,35 @@ svg {
 .type-tag {
   font-size: 10px;
   font-weight: 700;
-  padding: 1px 5px;
-  border-radius: 4px;
+  padding: 2px 6px;
+  border-radius: 5px;
   background: var(--surface-2);
+  border: 1px solid transparent;
   color: var(--text-faint);
   font-family: var(--font-en);
+  line-height: 1.2;
+}
+
+.type-tag-btn {
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  border-color: var(--border);
+  color: var(--text-muted);
+  transition: all var(--transition);
+}
+
+.type-tag-btn:hover {
+  background: var(--accent-soft);
+  border-color: rgba(16, 185, 129, 0.45);
+  color: var(--accent);
+}
+
+.type-tag-btn.formatted {
+  background: var(--accent-soft);
+  border-color: rgba(16, 185, 129, 0.3);
+  color: var(--accent);
 }
 
 .sort-indicator {
@@ -1389,28 +1428,32 @@ svg {
 
 /* Inputs & Polished Form Controls */
 .input, .select-sm {
-  height: 40px;
-  padding: 0 13px;
+  height: 38px;
+  min-height: 38px;
+  padding: 0 12px;
   border-radius: 10px;
   border: 1.5px solid var(--border-strong);
-  background: var(--bg-subtle);
+  background-color: var(--bg-subtle);
   color: var(--text);
   font-family: inherit;
   font-size: 13.5px;
+  line-height: 1.25;
   width: 100%;
-  transition: border-color var(--transition), background var(--transition), box-shadow var(--transition);
+  transition: border-color var(--transition), background-color var(--transition), box-shadow var(--transition);
 }
 
 .input::placeholder {
   color: var(--text-faint);
 }
 
-.input:hover:not(:disabled):not(:focus) {
+.input:hover:not(:disabled):not(:focus),
+.select-sm:hover:not(:disabled):not(:focus) {
   border-color: rgba(148, 163, 184, 0.45);
-  background: var(--surface);
+  background-color: var(--surface);
 }
 
-.input:disabled {
+.input:disabled,
+.select-sm:disabled {
   opacity: 0.5;
   cursor: not-allowed;
 }
@@ -1420,25 +1463,41 @@ select.input, select.select-sm {
   -webkit-appearance: none;
   -moz-appearance: none;
   cursor: pointer;
-  padding-inline-end: 36px;
+  height: 38px;
+  min-height: 38px;
+  max-height: 40px;
+  padding-top: 0;
+  padding-bottom: 0;
+  padding-inline-start: 12px;
+  padding-inline-end: 34px;
+  background-color: var(--bg-subtle);
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2394a3b8' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
-  background-size: 15px 15px;
-  background-position: left 12px center;
+  background-size: 14px 14px;
+  background-position: left 11px center;
+  text-overflow: ellipsis;
+}
+
+select.input::-ms-expand,
+select.select-sm::-ms-expand {
+  display: none;
 }
 
 html[dir="ltr"] select.input,
 html[dir="ltr"] select.select-sm {
-  background-position: right 12px center;
+  background-position: right 11px center;
 }
 
 select.input option, select.select-sm option {
-  background: var(--surface);
+  background-color: var(--surface);
   color: var(--text);
 }
 
-.select-sm {
+.select-sm,
+select.select-sm {
   height: 34px;
+  min-height: 34px;
+  max-height: 34px;
   width: auto;
   padding-inline-start: 10px;
   padding-inline-end: 28px;
@@ -1455,7 +1514,7 @@ html[dir="ltr"] select.select-sm {
 .input:focus, .select-sm:focus {
   outline: none;
   border-color: var(--accent);
-  background: var(--surface);
+  background-color: var(--surface);
   box-shadow: 0 0 0 3.5px var(--accent-soft);
 }
 
@@ -1652,6 +1711,12 @@ textarea.input {
 .form-grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 13px; }
 .form-grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 13px; }
 .form-grid-5 { display: grid; grid-template-columns: repeat(5, 1fr); gap: 13px; }
+.charts-studio-controls {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(155px, 1fr));
+  gap: 12px;
+  align-items: end;
+}
 .align-end { justify-content: flex-end; }
 
 /* Progress bar & badges */
