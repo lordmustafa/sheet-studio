@@ -51,7 +51,7 @@ export default {
     const { pathname, origin, search } = url;
 
     if (pathname === "/") {
-      const landingUrl = new URL("/landing.html", origin);
+      const landingUrl = new URL("/landing", origin);
       return env.ASSETS.fetch(new Request(landingUrl, request));
     }
 
