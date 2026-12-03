@@ -4,6 +4,7 @@ export, and Microsoft Graph authentication APIs, plus the static frontend SPA.
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import quote
@@ -24,9 +25,16 @@ from backend.smart_dashboard import compute_smart_dashboard
 from backend.templates_catalog import generate_template_xlsx_bytes, get_templates_list
 from backend.workbook_store import WorkbookStore
 
-ROOT_DIR = Path(__file__).resolve().parent.parent
-FRONTEND_DIR = ROOT_DIR / "frontend"
-DATA_DIR = ROOT_DIR / "data"
+if getattr(sys, "frozen", False):
+    ROOT_DIR = Path(getattr(sys, "_MEIPASS", Path(sys.executable).resolve().parent))
+    FRONTEND_DIR = ROOT_DIR / "frontend"
+    DATA_DIR = Path.home() / ".sheetstudio" / "data"
+else:
+    ROOT_DIR = Path(__file__).resolve().parent.parent
+    FRONTEND_DIR = ROOT_DIR / "frontend"
+    DATA_DIR = ROOT_DIR / "data"
+
+DATA_DIR.mkdir(parents=True, exist_ok=True)
 
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024  # 50 MB
 

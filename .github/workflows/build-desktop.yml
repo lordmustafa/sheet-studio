@@ -1,7 +1,12 @@
-name: Build Standalone Desktop Apps (Windows .exe & macOS)
+name: Build & Release Desktop Apps (macOS & Windows)
 
 on:
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v1.1.0)"
+        required: false
+        default: ""
   push:
     tags:
       - "v*"
@@ -10,16 +15,8 @@ permissions:
   contents: write
 
 jobs:
-  build:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: windows-latest
-            artifact_name: SheetStudio-Windows-x64
-          - os: macos-latest
-            artifact_name: SheetStudio-macOS
-    runs-on: ${{ matrix.os }}
+  build-macos:
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
 
@@ -29,22 +26,159 @@ jobs:
           python-version: "3.12"
 
       - name: Install dependencies & PyInstaller
-        run: |
-          pip install -r requirements.txt pyinstaller
+        run: pip install -r requirements.txt pyinstaller
 
-      - name: Build single-folder desktop bundle
-        shell: bash
+      - name: Generate macOS .icns icon
         run: |
-          SEP=":"
-          if [[ "$RUNNER_OS" == "Windows" ]]; then SEP=";"; fi
-          pyinstaller --noconfirm --clean --name SheetStudio \
-            --add-data "frontend${SEP}frontend" \
-            --add-data "addin${SEP}addin" \
+          mkdir -p build/SheetStudio.iconset
+          for size in 16 32 128 256 512; do
+            sips -z $size $size frontend/assets/icon-512.png --out build/SheetStudio.iconset/icon_${size}x${size}.png
+            dbl=$((size * 2))
+            if [ $dbl -le 512 ]; then
+              sips -z $dbl $dbl frontend/assets/icon-512.png --out build/SheetStudio.iconset/icon_${size}x${size}@2x.png
+            fi
+          done
+          cp frontend/assets/icon-512.png build/SheetStudio.iconset/icon_512x512@2x.png
+          iconutil -c icns build/SheetStudio.iconset -o build/SheetStudio.icns
+
+      - name: Build macOS .app bundle
+        run: |
+          pyinstaller --noconfirm --clean --windowed \
+            --name SheetStudio \
+            --icon build/SheetStudio.icns \
+            --osx-bundle-identifier dev.m0stafa.sheetstudio \
+            --add-data "frontend:frontend" \
+            --add-data "addin:addin" \
             --hidden-import backend.main \
+            --hidden-import uvicorn.logging \
+            --hidden-import uvicorn.loops \
+            --hidden-import uvicorn.loops.auto \
+            --hidden-import uvicorn.protocols \
+            --hidden-import uvicorn.protocols.http \
+            --hidden-import uvicorn.protocols.http.auto \
+            --hidden-import uvicorn.protocols.websockets \
+            --hidden-import uvicorn.protocols.websockets.auto \
+            --hidden-import uvicorn.lifespan \
+            --hidden-import uvicorn.lifespan.on \
             app.py
 
-      - name: Upload build artifact
+      - name: Package macOS .dmg and .zip
+        run: |
+          mkdir -p release-assets dmg-stage
+          cp -R dist/SheetStudio.app dmg-stage/
+          ln -s /Applications dmg-stage/Applications
+          hdiutil create -volname "SheetStudio" -srcfolder dmg-stage -ov -format UDZO release-assets/SheetStudio-macOS-arm64.dmg
+          ditto -c -k --sequesterRsrc --keepParent dist/SheetStudio.app release-assets/SheetStudio-macOS-arm64.zip
+
+      - name: Upload macOS release assets
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.artifact_name }}
-          path: dist/SheetStudio
+          name: release-macos
+          path: release-assets/*
+
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies, Pillow & PyInstaller
+        run: pip install -r requirements.txt pyinstaller pillow
+
+      - name: Generate Windows .ico icon
+        shell: bash
+        run: |
+          mkdir -p build
+          python -c "from PIL import Image; img = Image.open('frontend/assets/icon-512.png'); img.save('build/SheetStudio.ico', sizes=[(16,16),(32,32),(48,48),(64,64),(128,128),(256,256)])"
+
+      - name: Build Windows single-file .exe
+        shell: bash
+        run: |
+          pyinstaller --noconfirm --clean --onefile \
+            --name SheetStudio \
+            --icon build/SheetStudio.ico \
+            --add-data "frontend;frontend" \
+            --add-data "addin;addin" \
+            --hidden-import backend.main \
+            --hidden-import uvicorn.logging \
+            --hidden-import uvicorn.loops \
+            --hidden-import uvicorn.loops.auto \
+            --hidden-import uvicorn.protocols \
+            --hidden-import uvicorn.protocols.http \
+            --hidden-import uvicorn.protocols.http.auto \
+            --hidden-import uvicorn.protocols.websockets \
+            --hidden-import uvicorn.protocols.websockets.auto \
+            --hidden-import uvicorn.lifespan \
+            --hidden-import uvicorn.lifespan.on \
+            app.py
+
+      - name: Package Windows release assets
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path release-assets | Out-Null
+          Copy-Item dist/SheetStudio.exe release-assets/SheetStudio-Windows-x64.exe
+          Compress-Archive -Path dist/SheetStudio.exe -DestinationPath release-assets/SheetStudio-Windows-x64.zip -Force
+
+      - name: Upload Windows release assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: release-assets/*
+
+  publish-release:
+    needs: [build-macos, build-windows]
+    if: startsWith(github.ref, 'refs/tags/v') || github.event.inputs.tag != ''
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download macOS assets
+        uses: actions/download-artifact@v4
+        with:
+          name: release-macos
+          path: all-assets
+
+      - name: Download Windows assets
+        uses: actions/download-artifact@v4
+        with:
+          name: release-windows
+          path: all-assets
+
+      - name: Generate SHA-256 checksums
+        run: |
+          cd all-assets
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || github.event.inputs.tag }}
+        run: |
+          NOTES=$(cat <<'EOF'
+          ## SheetStudio Desktop Release (macOS & Windows)
+
+          Standalone desktop builds of **SheetStudio** — runs locally with zero Python installation required (includes OneDrive/SharePoint link fetcher, Microsoft Graph sync, full multi-sheet CRUD, analytics, pivot tables, charts, and 8 ready templates).
+
+          ### Downloads
+          - **macOS (Apple Silicon):** `SheetStudio-macOS-arm64.dmg` (drag to Applications) or `SheetStudio-macOS-arm64.zip`
+          - **Windows (x64):** `SheetStudio-Windows-x64.exe` (direct executable) or `SheetStudio-Windows-x64.zip`
+          - **Web Studio (Live):** https://sheet-studio.m0stafa.dev/
+          - **Checksums:** `SHA256SUMS.txt`
+
+          ### First-Run Notes
+          - **macOS:** If Gatekeeper prompts on first launch, right-click `SheetStudio.app` → **Open** → **Open**.
+          - **Windows:** If SmartScreen prompts, click **More info** → **Run anyway**.
+          EOF
+          )
+          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            gh release upload "$TAG_NAME" all-assets/* --clobber
+          else
+            gh release create "$TAG_NAME" all-assets/* \
+              --title "SheetStudio $TAG_NAME (macOS & Windows)" \
+              --notes "$NOTES"
+          fi

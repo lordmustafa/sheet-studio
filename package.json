@@ -1,0 +1,16 @@
+{
+  "name": "sheet-studio",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "cf dev",
+    "build": "cf build",
+    "deploy": "cf deploy"
+  },
+  "devDependencies": {
+    "@cloudflare/vite-plugin": "2.0.0-rc.8",
+    "cf": "1.0.0-rc.7",
+    "vite": "^7.0.0"
+  }
+}

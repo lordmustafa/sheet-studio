@@ -23,3 +23,17 @@ _site/
 Thumbs.db
 .idea/
 .vscode/
+
+# Node & Cloudflare build artifacts
+node_modules/
+.cloudflare/
+.wrangler/
+.dev.vars*
+
+# Secrets, keys & environment files
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx

@@ -25,6 +25,7 @@ from pathlib import Path
 import uvicorn
 
 from backend.certs import ensure_localhost_certs
+from backend.main import app as fastapi_app
 
 
 def find_available_port(preferred: int = 8000, host: str = "127.0.0.1") -> int:
@@ -59,8 +60,13 @@ def main() -> None:
 
     use_https = args.addin or args.https
     if use_https:
-        root = Path(__file__).resolve().parent
-        cert_path, key_path = ensure_localhost_certs(root / "certs")
+        if getattr(sys, "frozen", False):
+            root = Path(getattr(sys, "_MEIPASS", Path(sys.executable).resolve().parent))
+            certs_dir = Path.home() / ".sheetstudio" / "certs"
+        else:
+            root = Path(__file__).resolve().parent
+            certs_dir = root / "certs"
+        cert_path, key_path = ensure_localhost_certs(certs_dir)
         port = args.port or 8443
         url = f"https://localhost:{port}/addin"
         print("=" * 64)
@@ -74,7 +80,7 @@ def main() -> None:
         sys.stdout.flush()
 
         uvicorn.run(
-            "backend.main:app",
+            "backend.main:app" if args.reload else fastapi_app,
             host=args.host,
             port=port,
             ssl_certfile=str(cert_path),
@@ -99,7 +105,7 @@ def main() -> None:
         threading.Thread(target=open_browser_when_ready, args=(url,), daemon=True).start()
 
     uvicorn.run(
-        "backend.main:app",
+        "backend.main:app" if args.reload else fastapi_app,
         host=args.host,
         port=port,
         reload=args.reload,
