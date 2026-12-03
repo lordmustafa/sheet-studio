@@ -34,11 +34,8 @@ jobs:
           for size in 16 32 128 256 512; do
             sips -z $size $size frontend/assets/icon-512.png --out build/SheetStudio.iconset/icon_${size}x${size}.png
             dbl=$((size * 2))
-            if [ $dbl -le 512 ]; then
-              sips -z $dbl $dbl frontend/assets/icon-512.png --out build/SheetStudio.iconset/icon_${size}x${size}@2x.png
-            fi
+            sips -z $dbl $dbl frontend/assets/icon-512.png --out build/SheetStudio.iconset/icon_${size}x${size}@2x.png
           done
-          cp frontend/assets/icon-512.png build/SheetStudio.iconset/icon_512x512@2x.png
           iconutil -c icns build/SheetStudio.iconset -o build/SheetStudio.icns
 
       - name: Build macOS .app bundle

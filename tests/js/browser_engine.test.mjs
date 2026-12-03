@@ -2,8 +2,22 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
-import format from "../../frontend/js/format_utils.js";
-import analytics from "../../frontend/js/browser_analytics.js";
+
+const moduleWindow = {};
+const moduleCache = new Map();
+function loadBrowserModule(filename) {
+  const key = filename.replace(/^\.\//, "");
+  if (moduleCache.has(key)) return moduleCache.get(key);
+  const mod = { exports: {} };
+  const code = readFileSync(new URL("../../frontend/js/" + key, import.meta.url), "utf8");
+  const fn = new Function("module", "exports", "require", "window", code);
+  fn(mod, mod.exports, loadBrowserModule, moduleWindow);
+  moduleCache.set(key, mod.exports);
+  return mod.exports;
+}
+
+const format = loadBrowserModule("format_utils.js");
+const analytics = loadBrowserModule("browser_analytics.js");
 
 const source = file => readFileSync(new URL("../../frontend/js/" + file + ".js", import.meta.url), "utf8");
 const scripts = Object.fromEntries(["format_utils", "browser_analytics", "browser_engine", "charts", "office_adapter"].map(name => [name, source(name)]));
