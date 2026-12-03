@@ -502,13 +502,29 @@ svg {
 .topbar-context {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 9px;
   min-width: 0;
 }
 
+.topbar-brand-logo {
+  display: none;
+  flex-shrink: 0;
+}
+
+.sidebar.collapsed ~ .main-column .topbar-brand-logo {
+  display: inline-flex;
+}
+
+.topbar-brand-logo svg {
+  width: 28px;
+  height: 28px;
+  display: block;
+}
+
 .topbar-context-title {
-  font-size: 14px;
-  font-weight: 700;
+  font-size: 14.5px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
   color: var(--text);
   white-space: nowrap;
   overflow: hidden;
@@ -898,15 +914,30 @@ svg {
   color: var(--text);
 }
 
-@media (max-width: 760px) {
-  .hero-card {
-    padding: 24px 18px 20px;
-  }
+@media (max-width: 900px) {
   .hero-start-grid {
     grid-template-columns: 1fr;
   }
+}
+
+@media (max-width: 760px) {
+  .hero-card {
+    padding: 22px 16px 18px;
+  }
   .hero-url-form {
     flex-direction: column;
+    gap: 10px;
+  }
+  .hero-url-input {
+    flex: none;
+    width: 100%;
+    height: 44px;
+    min-height: 44px;
+    font-size: 14px;
+  }
+  .hero-url-form .btn {
+    width: 100%;
+    height: 42px;
   }
 }
 
@@ -2858,25 +2889,38 @@ textarea.input {
     inset-inline-start: 0;
     box-shadow: var(--shadow);
   }
+  .topbar-brand-logo {
+    display: inline-flex;
+  }
 }
 
 @media (max-width: 768px) {
   .hide-sm { display: none; }
+  .topbar-sep,
+  .topbar-divider,
+  .topbar-context-pill {
+    display: none;
+  }
   .topbar {
     height: auto;
-    padding: 10px 12px;
-    flex-wrap: wrap;
+    min-height: var(--topbar-height);
+    padding: 8px 12px;
+    flex-wrap: nowrap;
     gap: 8px;
   }
   .topbar-left {
-    order: 2;
-    flex: 1 1 100%;
-    width: 100%;
+    flex: 1 1 auto;
+    min-width: 0;
+    gap: 8px;
   }
   .topbar-right {
-    order: 1;
-    width: 100%;
-    justify-content: space-between;
+    flex-shrink: 0;
+    gap: 6px;
+  }
+  .topbar-right .upload-trigger {
+    width: 36px;
+    height: 36px;
+    padding: 0;
   }
   .url-bar-form {
     max-width: none;
@@ -2889,9 +2933,23 @@ textarea.input {
     padding: 14px 12px 28px;
   }
   .hero-card {
-    padding: 24px 16px;
+    padding: 22px 16px 18px;
   }
-  .hero-url-form { flex-direction: column; }
+  .hero-url-form {
+    flex-direction: column;
+    gap: 10px;
+  }
+  .hero-url-input {
+    flex: none;
+    width: 100%;
+    height: 44px;
+    min-height: 44px;
+    font-size: 14px;
+  }
+  .hero-url-form .btn {
+    width: 100%;
+    height: 42px;
+  }
   .form-grid-2, .form-grid-4, .form-grid-5 { grid-template-columns: 1fr; }
 }
 
