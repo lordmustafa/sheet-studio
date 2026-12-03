@@ -25,6 +25,11 @@ function renderSitemap(origin: string): string {
     <priority>1.0</priority>
   </url>
   <url>
+    <loc>${cleanOrigin}/index.html</loc>
+    <changefreq>weekly</changefreq>
+    <priority>0.95</priority>
+  </url>
+  <url>
     <loc>${cleanOrigin}/addin.html</loc>
     <changefreq>weekly</changefreq>
     <priority>0.9</priority>
@@ -43,7 +48,16 @@ const SECURITY_HEADERS: Record<string, string> = {
 export default {
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
-    const { pathname, origin } = url;
+    const { pathname, origin, search } = url;
+
+    if (pathname === "/") {
+      const landingUrl = new URL("/landing.html", origin);
+      return env.ASSETS.fetch(new Request(landingUrl, request));
+    }
+
+    if (pathname === "/app" || pathname === "/app/") {
+      return Response.redirect(`${origin}/index.html${search}`, 302);
+    }
 
     if (pathname === "/SheetStudio_Cloud_Manifest.xml") {
       return new Response(renderManifest(origin), {

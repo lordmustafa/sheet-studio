@@ -16,6 +16,9 @@ export default defineConfig({
     assets: {
       notFoundHandling: "single-page-application",
       runWorkerFirst: [
+        "/",
+        "/app",
+        "/app/",
         "/SheetStudio_Cloud_Manifest.xml",
         "/robots.txt",
         "/sitemap.xml",

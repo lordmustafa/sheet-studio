@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SheetStudio – Free Microsoft Excel Multi-Sheet Studio for Windows, macOS &amp; Web</title>
+<meta name="description" content="Free, open-source Microsoft Excel multi-sheet studio for Windows, macOS, the web, and natively inside Excel (Office.js). Auto-read every worksheet with full CRUD, visual XLOOKUP/FILTER/SUMIFS, 12 chart types, smart dashboards, and 8 ready templates. Works offline, no ads, no sign-up.">
+<meta name="keywords" content="excel studio, excel multi-sheet manager, online excel editor, excel dashboard builder, excel add-in office.js, xlookup visual builder, excel pivot charts, free excel tool mac windows, استوديو إكسل, إدارة شيتات إكسل مجاني">
+<link rel="canonical" href="https://sheet-studio.m0stafa.dev/">
+<link rel="icon" type="image/png" href="assets/favicon.png">
+<meta name="theme-color" content="#10b981">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+
+<meta property="og:type" content="website">
+<meta property="og:title" content="SheetStudio – Free Microsoft Excel Multi-Sheet Studio for Windows, macOS &amp; Web">
+<meta property="og:description" content="Turn any Microsoft Excel workbook into a full multi-sheet CRUD, Smart Tools, Dashboards &amp; Charts studio — on the Web, macOS, Windows, or natively inside Excel.">
+<meta property="og:url" content="https://sheet-studio.m0stafa.dev/">
+<meta property="og:image" content="https://sheet-studio.m0stafa.dev/assets/og-banner.png">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="SheetStudio – Free Microsoft Excel Multi-Sheet Studio">
+<meta name="twitter:description" content="Free, offline multi-sheet Excel studio for Windows, macOS, Web, and inside Microsoft Excel with CRUD, XLOOKUP, dashboards, 12 charts, and 8 ready templates.">
+<meta name="twitter:image" content="https://sheet-studio.m0stafa.dev/assets/og-banner.png">
+
+<style>
+  :root {
+    --bg: #f8fafc; --card: #ffffff; --line: #e2e8f0; --text: #0f172a; --muted: #475569;
+    --accent: #059669; --accent-hover: #047857; --accent-soft: #d1fae5; --on-accent: #ffffff;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0b1120; --card: #111827; --line: #1f2937; --text: #e5e7eb; --muted: #9ca3af;
+      --accent: #10b981; --accent-hover: #34d399; --accent-soft: #064e3b; --on-accent: #042f2e;
+    }
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; scroll-behavior: smooth; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 17px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans Arabic", sans-serif;
+  }
+  a { color: var(--accent); }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 0 16px; }
+  header.top { display: flex; align-items: center; justify-content: space-between; padding: 18px 0; gap: 12px; }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 19px; color: var(--text); text-decoration: none; }
+  .brand img { width: 34px; height: 34px; border-radius: 8px; }
+  .top-right { display: flex; align-items: center; gap: 12px; }
+  nav { display: flex; align-items: center; gap: 18px; }
+  nav a { color: var(--muted); text-decoration: none; font-size: 15px; font-weight: 500; }
+  nav a:hover { color: var(--text); }
+  .lang-btn {
+    border: 1px solid var(--line); background: var(--card); color: var(--text);
+    border-radius: 10px; padding: 6px 12px; font: inherit; font-size: 14px; font-weight: 600;
+    cursor: pointer;
+  }
+  .lang-btn:hover { border-color: var(--accent); color: var(--accent); }
+
+  .hero { display: grid; grid-template-columns: 1.05fr 0.95fr; gap: 40px; align-items: center; padding: 48px 0 56px; }
+  .hero h1 { font-size: clamp(32px, 4.6vw, 50px); line-height: 1.15; margin: 0 0 16px; letter-spacing: -0.02em; }
+  .hero p.lead { font-size: 18.5px; color: var(--muted); margin: 0 0 26px; max-width: 34em; }
+  .pills { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 26px; padding: 0; list-style: none; }
+  .pills li { background: var(--accent-soft); color: var(--text); border-radius: 999px; padding: 4px 12px; font-size: 14px; font-weight: 500; }
+  .buttons { display: flex; flex-wrap: wrap; gap: 12px; }
+  .btn { display: inline-flex; align-items: center; gap: 8px; padding: 12px 20px; border-radius: 12px;
+         font-weight: 600; text-decoration: none; border: 1px solid var(--line); color: var(--text); background: var(--card); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+  .btn.primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+  .btn:hover { border-color: var(--accent); }
+  .btn.sm { padding: 7px 14px; font-size: 14px; border-radius: 9px; white-space: nowrap; }
+  .hero-card { background: var(--card); border: 1px solid var(--line); border-radius: 24px; padding: 18px; width: 100%; justify-self: center; }
+  .hero-card img { width: 100%; height: auto; display: block; border-radius: 14px; border: 1px solid var(--line); }
+  .hero-card p { margin: 14px 0 0; text-align: center; color: var(--muted); font-size: 14px; }
+
+  section { padding: 44px 0; border-top: 1px solid var(--line); }
+  h2 { font-size: 30px; margin: 0 0 8px; letter-spacing: -0.01em; }
+  .sub { color: var(--muted); margin: 0 0 28px; }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 18px; padding: 20px; }
+  .card h3 { margin: 0 0 6px; font-size: 18px; }
+  .card p { margin: 0; color: var(--muted); font-size: 15px; }
+  .gallery-grid { display: grid; grid-template-columns: 1.55fr 0.75fr; gap: 16px; align-items: stretch; }
+  .gallery { width: 100%; height: 100%; object-fit: cover; border-radius: 18px; border: 1px solid var(--line); display: block; background: var(--card); }
+  ol.steps { padding-inline-start: 22px; margin: 0 0 16px; }
+  ol.steps li { margin-bottom: 10px; }
+  .table-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; background: var(--card); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+  th, td { text-align: start; padding: 14px 16px; border-bottom: 1px solid var(--line); font-size: 15px; vertical-align: middle; }
+  tr:last-child td { border-bottom: 0; }
+  th { color: var(--muted); font-weight: 600; }
+  .all-rel { margin-top: 18px; font-size: 15px; }
+  details { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px 18px; margin-bottom: 10px; }
+  summary { cursor: pointer; font-weight: 600; }
+  details p { color: var(--muted); margin: 10px 0 0; }
+  footer { padding: 28px 0 40px; color: var(--muted); font-size: 14px; border-top: 1px solid var(--line); }
+
+  @media (max-width: 860px) {
+    .hero { grid-template-columns: 1fr; padding-top: 24px; }
+    .grid { grid-template-columns: 1fr 1fr; }
+    .gallery-grid { grid-template-columns: 1fr; }
+    nav { display: none; }
+  }
+  @media (max-width: 560px) {
+    .grid { grid-template-columns: 1fr; }
+    .buttons .btn { width: 100%; justify-content: center; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <a class="brand" href="./"><img src="assets/icon-64.png" alt="" width="34" height="34">SheetStudio</a>
+    <div class="top-right">
+      <nav>
+        <a href="./index.html" data-app-link data-i18n="nav_webapp">Web Studio</a>
+        <a href="#features" data-i18n="nav_features">Features</a>
+        <a href="#how" data-i18n="nav_how">How to use</a>
+        <a href="#download" data-i18n="nav_download">Download</a>
+        <a href="#faq" data-i18n="nav_faq">FAQ</a>
+        <a href="https://github.com/lordmustafa/sheet-studio" data-i18n="nav_github">GitHub</a>
+      </nav>
+      <button type="button" class="lang-btn" id="langBtn" data-i18n="lang_toggle">العربية</button>
+    </div>
+  </header>
+
+  <main>
+    <div class="hero">
+      <div>
+        <h1 data-i18n="hero_title">Turn any Excel workbook into a multi-sheet operations studio</h1>
+        <p class="lead" data-i18n="hero_lead">Auto-read every worksheet with smart header detection, full CRUD, visual XLOOKUP &amp; SUMIFS, 12 chart types, smart dashboards, and 8 ready templates — in your browser, on macOS &amp; Windows, or natively inside Microsoft Excel.</p>
+        <ul class="pills">
+          <li data-i18n="pill_1">Free and open source</li>
+          <li data-i18n="pill_2">Works offline</li>
+          <li data-i18n="pill_3">No ads, no sign-up</li>
+          <li data-i18n="pill_4">Native Excel Add-in</li>
+        </ul>
+        <div class="buttons">
+          <a class="btn primary" href="./index.html" data-app-link data-i18n="cta_web">Use it online (No install)</a>
+          <a class="btn" href="#download" data-i18n="cta_download">Download desktop app</a>
+          <a class="btn" href="https://github.com/lordmustafa/sheet-studio" data-i18n="cta_github">View on GitHub</a>
+        </div>
+      </div>
+      <div class="hero-card">
+        <img src="assets/screenshot-studio.png" alt="SheetStudio multi-sheet Excel operations studio interface" loading="eager">
+        <p data-i18n="hero_caption">Drag &amp; drop any .xlsx, .xls or .csv file — every sheet gets its own interactive workspace.</p>
+      </div>
+    </div>
+
+    <section id="features">
+      <h2 data-i18n="feat_title">Everything a modern Excel workflow needs</h2>
+      <p class="sub" data-i18n="feat_sub">One lightweight desktop app, a zero-install Web Studio, and a native inside-Excel Add-in. Zero coding required.</p>
+      <div class="grid">
+        <div class="card"><h3 data-i18n="f1_t">Dedicated page per sheet</h3><p data-i18n="f1_p">Reads every worksheet automatically with smart header detection, column types, and a workbook overview.</p></div>
+        <div class="card"><h3 data-i18n="f2_t">Full CRUD &amp; cleaning</h3><p data-i18n="f2_p">Add, inline double-click edit, duplicate, bulk delete, find &amp; replace, deduplicate, and full Undo/Redo.</p></div>
+        <div class="card"><h3 data-i18n="f3_t">Visual Smart Tools</h3><p data-i18n="f3_p">No formulas to memorize: visual XLOOKUP, FILTER to sheet, SUMIFS rollup, IF/IFS rules, and reconciliation.</p></div>
+        <div class="card"><h3 data-i18n="f4_t">Smart Dashboards &amp; 12 Charts</h3><p data-i18n="f4_p">Auto-built interactive dashboards with slicers, KPIs, 12 chart types, PNG export, and native Excel charts.</p></div>
+        <div class="card"><h3 data-i18n="f5_t">Cross-sheet analytics</h3><p data-i18n="f5_p">Detects relationships across worksheets, orphan rows, weighted health scores, and cross-sheet summaries.</p></div>
+        <div class="card"><h3 data-i18n="f6_t">Column formatting studio</h3><p data-i18n="f6_p">Format currency, percentages, dates, and booleans with live preview and native Excel number masks.</p></div>
+        <div class="card"><h3 data-i18n="f7_t">8 ready blank templates</h3><p data-i18n="f7_p">Expenses, Sales CRM, Inventory, HR, Projects, Clinic, Real Estate, and Education — ready to edit or export.</p></div>
+        <div class="card"><h3 data-i18n="f8_t">Inside Microsoft Excel</h3><p data-i18n="f8_p">Load the official Office.js Taskpane Add-in inside Excel on macOS, Windows, or Excel Online to edit live cells.</p></div>
+        <div class="card"><h3 data-i18n="f9_t">100% Private &amp; Bilingual</h3><p data-i18n="f9_p">Full Arabic (RTL) and English (LTR) with Dark/Light themes. Your spreadsheets stay local on your device.</p></div>
+      </div>
+    </section>
+
+    <section id="preview">
+      <h2 data-i18n="preview_title">Web Studio &amp; Native Excel Add-in</h2>
+      <p class="sub" data-i18n="preview_sub">Use SheetStudio standalone in your browser or desktop, or docked right beside your cells inside Microsoft Excel.</p>
+      <div class="gallery-grid">
+        <img class="gallery" src="assets/og-banner.png" alt="SheetStudio Web and Desktop Operations Studio" loading="lazy">
+        <img class="gallery" src="assets/screenshot-addin.png" alt="SheetStudio native inside Microsoft Excel Taskpane Add-in" loading="lazy">
+      </div>
+    </section>
+
+    <section id="how">
+      <h2 data-i18n="how_title">How to get started</h2>
+      <p class="sub" data-i18n="how_sub">It takes less than a minute — zero setup required.</p>
+      <ol class="steps">
+        <li data-i18n="how_1">Open the Web Studio directly in your browser or download the desktop app for Windows or macOS.</li>
+        <li data-i18n="how_2">Drag &amp; drop any .xlsx, .xls or .csv file — or try the 7-sheet demo workbook or 8 ready templates.</li>
+        <li data-i18n="how_3">Switch between worksheets in the sidebar to edit cells, clean data, format columns, or run XLOOKUP &amp; SUMIFS.</li>
+        <li data-i18n="how_4">Open Smart Dashboards &amp; Charts to build interactive KPIs, pivot tables, and visual reports in one click.</li>
+        <li data-i18n="how_5">Export the updated multi-sheet workbook back to .xlsx, .csv, or .json anytime.</li>
+      </ol>
+      <p><span data-i18n="how_guide_prefix">Want to run it inside Excel? Download </span><a href="./SheetStudio_Cloud_Manifest.xml" download data-i18n="how_guide_link">SheetStudio_Cloud_Manifest.xml</a>.</p>
+    </section>
+
+    <section id="download">
+      <h2 data-i18n="dl_title">Direct Download</h2>
+      <p class="sub" data-i18n="dl_sub">Free for personal and commercial use. Includes OneDrive/SharePoint link fetcher &amp; Microsoft Graph sync.</p>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th data-i18n="th_system">System</th>
+              <th data-i18n="th_file">Direct Download</th>
+              <th data-i18n="th_notes">First launch</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong data-i18n="os_win">Windows 10 / 11 (x64)</strong></td>
+              <td><a class="btn primary sm" href="https://github.com/lordmustafa/sheet-studio/releases/latest/download/SheetStudio-Windows-x64.exe" download data-i18n="btn_dl_win">Download .exe</a></td>
+              <td data-i18n="note_win">Single file, no Python needed. SmartScreen: More info → Run anyway</td>
+            </tr>
+            <tr>
+              <td><strong data-i18n="os_mac_arm">macOS (Apple Silicon)</strong></td>
+              <td><a class="btn primary sm" href="https://github.com/lordmustafa/sheet-studio/releases/latest/download/SheetStudio-macOS-arm64.zip" download data-i18n="btn_dl_mac_arm">Download arm64 .zip</a></td>
+              <td data-i18n="note_mac">Unzip, drag SheetStudio.app to Applications. Right-click → Open</td>
+            </tr>
+            <tr>
+              <td><strong data-i18n="os_excel">Microsoft Excel Add-in</strong></td>
+              <td><a class="btn sm" href="./SheetStudio_Cloud_Manifest.xml" download data-i18n="btn_dl_addin">Download manifest.xml</a></td>
+              <td data-i18n="note_excel">Excel → Add-ins → My Add-ins → Upload My Add-in (no local server)</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="all-rel"><a href="https://github.com/lordmustafa/sheet-studio/releases/latest" data-i18n="dl_all_releases">View all releases &amp; SHA-256 checksums on GitHub</a></p>
+    </section>
+
+    <section id="faq">
+      <h2 data-i18n="faq_title">Questions</h2>
+      <details><summary data-i18n="q1">Is SheetStudio really free?</summary><p data-i18n="a1">Yes. It is open source under the MIT license, with no ads, no account required, and no paid plan.</p></details>
+      <details><summary data-i18n="q2">Does the web version upload my Excel files to a server?</summary><p data-i18n="a2">Never. In Web Studio mode, your Excel workbooks are parsed, edited, analyzed, and exported 100% locally inside your browser.</p></details>
+      <details><summary data-i18n="q3">When should I download the desktop app for macOS or Windows?</summary><p data-i18n="a3">Use the desktop app if you want server-side fetching of OneDrive/SharePoint sharing links, private Microsoft Graph sync, or offline local execution without a browser internet connection.</p></details>
+      <details><summary data-i18n="q4">Can I use SheetStudio directly inside Microsoft Excel?</summary><p data-i18n="a4">Yes. Download SheetStudio_Cloud_Manifest.xml and upload it under My Add-ins in Excel Desktop or Excel Online to edit live cells, insert pivots, and add native charts.</p></details>
+      <details><summary data-i18n="q5">Does it support Arabic (RTL) spreadsheets?</summary><p data-i18n="a5">Yes. Both the interface and exported .xlsx files fully support Arabic RTL and English LTR, including proper worksheet direction and Unicode text.</p></details>
+    </section>
+  </main>
+
+  <footer>
+    <span data-i18n="footer_license">SheetStudio is free software under the </span><a href="https://github.com/lordmustafa/sheet-studio/blob/main/LICENSE" data-i18n="footer_mit">MIT License</a>.
+    · <a href="https://github.com/lordmustafa/sheet-studio/issues" data-i18n="footer_issue">Report a problem</a>
+    · <a href="https://github.com/lordmustafa/sheet-studio" data-i18n="footer_github">GitHub</a>
+  </footer>
+</div>
+
+<script src="./js/landing.js"></script>
+</body>
+</html>

@@ -7,7 +7,7 @@
   ];
 
   const state = {
-    lang: localStorage.getItem("ep_lang") || "ar",
+    lang: (new URLSearchParams(window.location.search).get("lang") || localStorage.getItem("ep_lang") || "ar").toLowerCase() === "en" ? "en" : "ar",
     theme: localStorage.getItem("ep_theme") || "dark",
     browserOnlyMode: false,
     workbook: null,
