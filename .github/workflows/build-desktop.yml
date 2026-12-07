@@ -59,12 +59,82 @@ jobs:
             --hidden-import uvicorn.lifespan.on \
             app.py
 
-      - name: Package macOS .dmg and .zip
+      - name: Sign & verify macOS .app bundle (Developer ID if configured, else Ad-hoc)
+        env:
+          APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+        run: |
+          cat > build/entitlements.plist <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>com.apple.security.cs.allow-jit</key>
+            <true/>
+            <key>com.apple.security.cs.allow-unsigned-executable-memory</key>
+            <true/>
+            <key>com.apple.security.cs.disable-library-validation</key>
+            <true/>
+          </dict>
+          </plist>
+          PLIST
+          # Strip Finder/build resource-fork detritus so codesign seals cleanly
+          xattr -cr dist/SheetStudio.app
+          if [ -n "$APPLE_CERTIFICATE_BASE64" ] && [ -n "$APPLE_CERTIFICATE_PASSWORD" ] && [ -n "$APPLE_SIGNING_IDENTITY" ]; then
+            KEYCHAIN_PW="$(uuidgen)"
+            echo "$APPLE_CERTIFICATE_BASE64" | base64 --decode > build/cert.p12
+            security create-keychain -p "$KEYCHAIN_PW" build.keychain
+            security default-keychain -s build.keychain
+            security unlock-keychain -p "$KEYCHAIN_PW" build.keychain
+            security import build/cert.p12 -k build.keychain -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+            security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PW" build.keychain
+            codesign --force --deep --options runtime --timestamp --entitlements build/entitlements.plist --sign "$APPLE_SIGNING_IDENTITY" dist/SheetStudio.app
+            rm -f build/cert.p12
+          else
+            codesign --force --deep --entitlements build/entitlements.plist --sign - dist/SheetStudio.app
+          fi
+          codesign --verify --deep --strict --verbose=2 dist/SheetStudio.app
+
+      - name: Package & optionally notarize macOS .dmg and .zip
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
         run: |
           mkdir -p release-assets dmg-stage
           cp -R dist/SheetStudio.app dmg-stage/
           ln -s /Applications dmg-stage/Applications
+          cat > "dmg-stage/First Launch on macOS - طريقة التشغيل.txt" <<'TXT'
+          SheetStudio for macOS — First Launch Guide / طريقة التشغيل لأول مرة على الماك
+          ===========================================================================
+
+          [العربية]
+          1. اسحب أيقونة SheetStudio إلى مجلد Applications.
+          2. لأن البرنامج مجاني ومفتوح المصدر، قد تظهر عند التشغيل الأول فقط نافذة:
+             "SheetStudio" Not Opened — Apple could not verify "SheetStudio" is free of malware
+          3. اضغط زر Done (تم) — لا تضغط Move to Trash.
+          4. افتح إعدادات النظام (System Settings) ← الخصوصية والأمان (Privacy & Security)، انزل للأسفل واضغط:
+             Open Anyway (فتح على أي حال)
+             وسيعمل التطبيق بشكل طبيعي دائماً بعد هذه المرة!
+
+          [English]
+          1. Drag SheetStudio.app into your Applications folder.
+          2. Because SheetStudio is free & open-source, macOS Sequoia may show a one-time prompt on first launch:
+             "SheetStudio" Not Opened — Apple could not verify "SheetStudio" is free of malware
+          3. Click "Done" (do NOT click Move to Trash).
+          4. Open System Settings -> Privacy & Security, scroll down, and click "Open Anyway" next to SheetStudio.
+             After that one-time confirmation, SheetStudio opens normally every time!
+          TXT
           hdiutil create -volname "SheetStudio" -srcfolder dmg-stage -ov -format UDZO release-assets/SheetStudio-macOS-arm64.dmg
+          if [ -n "$APPLE_ID" ] && [ -n "$APPLE_APP_SPECIFIC_PASSWORD" ] && [ -n "$APPLE_TEAM_ID" ] && [ -n "$APPLE_SIGNING_IDENTITY" ]; then
+            codesign --force --timestamp --sign "$APPLE_SIGNING_IDENTITY" release-assets/SheetStudio-macOS-arm64.dmg
+            xcrun notarytool submit release-assets/SheetStudio-macOS-arm64.dmg \
+              --apple-id "$APPLE_ID" --password "$APPLE_APP_SPECIFIC_PASSWORD" --team-id "$APPLE_TEAM_ID" --wait
+            xcrun stapler staple release-assets/SheetStudio-macOS-arm64.dmg
+            xcrun stapler staple dist/SheetStudio.app
+          fi
           ditto -c -k --sequesterRsrc --keepParent dist/SheetStudio.app release-assets/SheetStudio-macOS-arm64.zip
 
       - name: Upload macOS release assets
@@ -168,7 +238,7 @@ jobs:
           - **Checksums:** `SHA256SUMS.txt`
 
           ### First-Run Notes
-          - **macOS:** If Gatekeeper prompts on first launch, right-click `SheetStudio.app` → **Open** → **Open**.
+          - **macOS (Sequoia / Sonoma):** Drag `SheetStudio.app` to `Applications`. On first launch, if macOS shows `"SheetStudio" Not Opened`, click **Done** (not Move to Trash), then open **System Settings → Privacy & Security** and click **Open Anyway**.
           - **Windows:** If SmartScreen prompts, click **More info** → **Run anyway**.
           EOF
           )

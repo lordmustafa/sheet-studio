@@ -112,7 +112,7 @@
     <a class="brand" href="./"><img src="assets/icon-64.png" alt="" width="34" height="34">SheetStudio</a>
     <div class="top-right">
       <nav>
-        <a href="./index.html" data-app-link data-i18n="nav_webapp">Web Studio</a>
+        <a href="./app" data-app-link data-i18n="nav_webapp">Web Studio</a>
         <a href="#features" data-i18n="nav_features">Features</a>
         <a href="#how" data-i18n="nav_how">How to use</a>
         <a href="#download" data-i18n="nav_download">Download</a>
@@ -135,7 +135,7 @@
           <li data-i18n="pill_4">Native Excel Add-in</li>
         </ul>
         <div class="buttons">
-          <a class="btn primary" href="./index.html" data-app-link data-i18n="cta_web">Use it online (No install)</a>
+          <a class="btn primary" href="./app" data-app-link data-i18n="cta_web">Use it online (No install)</a>
           <a class="btn" href="#download" data-i18n="cta_download">Download desktop app</a>
           <a class="btn" href="https://github.com/lordmustafa/sheet-studio" data-i18n="cta_github">View on GitHub</a>
         </div>
@@ -204,8 +204,11 @@
             </tr>
             <tr>
               <td><strong data-i18n="os_mac_arm">macOS (Apple Silicon)</strong></td>
-              <td><a class="btn primary sm" href="https://github.com/lordmustafa/sheet-studio/releases/latest/download/SheetStudio-macOS-arm64.zip" download data-i18n="btn_dl_mac_arm">Download arm64 .zip</a></td>
-              <td data-i18n="note_mac">Unzip, drag SheetStudio.app to Applications. Right-click → Open</td>
+              <td style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+                <a class="btn primary sm" href="https://github.com/lordmustafa/sheet-studio/releases/latest/download/SheetStudio-macOS-arm64.dmg" download data-i18n="btn_dl_mac_arm">Download .dmg</a>
+                <a class="btn sm" href="https://github.com/lordmustafa/sheet-studio/releases/latest/download/SheetStudio-macOS-arm64.zip" download data-i18n="btn_dl_mac_zip">.zip</a>
+              </td>
+              <td data-i18n="note_mac">Drag to Applications. If "Not Opened" appears: click Done → System Settings → Privacy &amp; Security → Open Anyway</td>
             </tr>
             <tr>
               <td><strong data-i18n="os_excel">Microsoft Excel Add-in</strong></td>
@@ -215,6 +218,10 @@
           </tbody>
         </table>
       </div>
+      <details id="macGatekeeperDetails" style="margin-top:14px;">
+        <summary data-i18n="mac_gatekeeper_q">Seeing “"SheetStudio" Not Opened” on macOS? Open it in 10 seconds</summary>
+        <p data-i18n="mac_gatekeeper_a">Because SheetStudio is 100% free and open-source (without a paid Apple App Store certificate), macOS Sequoia shows a one-time Gatekeeper prompt on first launch: (1) Click Done — do NOT click Move to Trash. (2) Open System Settings → Privacy &amp; Security, scroll down, and click Open Anyway next to SheetStudio. After that one-time approval, it opens normally every time!</p>
+      </details>
       <p class="all-rel"><a href="https://github.com/lordmustafa/sheet-studio/releases/latest" data-i18n="dl_all_releases">View all releases &amp; SHA-256 checksums on GitHub</a></p>
     </section>
 

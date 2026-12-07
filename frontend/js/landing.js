@@ -72,11 +72,15 @@
       os_mac_arm: "macOS (Apple Silicon)",
       os_excel: "Microsoft Excel Add-in",
       btn_dl_win: "Download .exe",
-      btn_dl_mac_arm: "Download arm64 .zip",
+      btn_dl_mac_arm: "Download .dmg",
+      btn_dl_mac_zip: ".zip",
       btn_dl_addin: "Download manifest.xml",
       note_win: "Single file, no Python needed. SmartScreen: More info → Run anyway",
-      note_mac: "Unzip, drag SheetStudio.app to Applications. Right-click → Open",
+      note_mac: "Drag to Applications. If \"Not Opened\" appears: click Done → System Settings → Privacy & Security → Open Anyway",
       note_excel: "Excel → Add-ins → My Add-ins → Upload My Add-in (no local server)",
+      mac_gatekeeper_q: "Seeing \u201c\"SheetStudio\" Not Opened\u201d on macOS? Open it in 10 seconds",
+      mac_gatekeeper_a:
+        "Because SheetStudio is 100% free and open-source (without a paid Apple App Store certificate), macOS Sequoia shows a one-time Gatekeeper prompt on first launch: (1) Click Done — do NOT click Move to Trash. (2) Open System Settings → Privacy & Security, scroll down to Security, and click Open Anyway next to SheetStudio. After this one-time confirmation, SheetStudio opens normally every time — or click \"Use it online\" above with zero download!",
       dl_all_releases: "View all releases & SHA-256 checksums on GitHub",
 
       faq_title: "Questions",
@@ -161,11 +165,15 @@
       os_mac_arm: "ماك (Apple Silicon M1/M2/M3/M4)",
       os_excel: "إضافة Microsoft Excel",
       btn_dl_win: "تحميل .exe",
-      btn_dl_mac_arm: "تحميل arm64 .zip",
+      btn_dl_mac_arm: "تحميل .dmg",
+      btn_dl_mac_zip: ".zip",
       btn_dl_addin: "تحميل manifest.xml",
       note_win: "ملف واحد بدون الحاجة لتثبيت Python. في SmartScreen اختر: More info ← Run anyway",
-      note_mac: "فك الضغط واسحب SheetStudio.app إلى Applications. كلك يمين ← Open",
+      note_mac: "اسحبه إلى Applications. عند ظهور نافذة Not Opened لأول مرة: اضغط Done ← ثم System Settings ← Privacy & Security ← Open Anyway",
       note_excel: "من إكسل: Add-ins ← My Add-ins ← Upload My Add-in (بدون سيرفر محلي)",
+      mac_gatekeeper_q: "ظهرت لك رسالة «\"SheetStudio\" Not Opened» على الماك؟ الحل الرسمي بـ 10 ثوانٍ",
+      mac_gatekeeper_a:
+        "لأن البرنامج مجاني ومفتوح المصدر بالكامل (بدون شهادة متجر أبل المدفوعة 99$/سنوياً)، يُظهر نظام macOS Sequoia هذا التنبيه عند التشغيل الأول فقط: (1) اضغط Done (تم) ولا تضغط Move to Trash. (2) افتح إعدادات النظام System Settings ← الخصوصية والأمان Privacy & Security، انزل للأسفل واضغط Open Anyway (فتح على أي حال) بجانب SheetStudio، وسيعمل التطبيق طبيعياً دائماً بعد هذه المرة! كما يمكنك الضغط على «استخدمه أونلاين» بالأعلى لاستخدام الأداة كاملة بالمتصفح فوراً بدون تحميل.",
       dl_all_releases: "عرض جميع الإصدارات وملفات التحقق SHA-256 على GitHub",
 
       faq_title: "الأسئلة الشائعة",
@@ -209,7 +217,10 @@
       if (dict[key]) el.textContent = dict[key];
     });
 
-    const appHref = isAr ? "./index.html?lang=ar" : "./index.html?lang=en";
+    const host = (window.location.hostname || "").toLowerCase();
+    const isGithubPages = host.endsWith(".github.io") || window.location.protocol === "file:";
+    const baseApp = isGithubPages ? "./index.html" : "./app";
+    const appHref = isAr ? `${baseApp}?lang=ar` : `${baseApp}?lang=en`;
     document.querySelectorAll("[data-app-link]").forEach((a) => {
       a.setAttribute("href", appHref);
     });
@@ -217,6 +228,10 @@
 
   document.addEventListener("DOMContentLoaded", () => {
     applyLang(currentLang);
+    if (/Mac|iPod|iPhone|iPad/i.test(navigator.platform || navigator.userAgent || "")) {
+      const macDetails = document.getElementById("macGatekeeperDetails");
+      if (macDetails) macDetails.open = true;
+    }
     const btn = document.getElementById("langBtn");
     if (btn) {
       btn.addEventListener("click", () => {

@@ -14,15 +14,21 @@ export default defineConfig({
       },
     },
     assets: {
+      htmlHandling: "none",
       notFoundHandling: "single-page-application",
       runWorkerFirst: [
         "/",
+        "/landing",
+        "/landing/",
+        "/landing.html",
         "/app",
         "/app/",
+        "/index.html",
         "/SheetStudio_Cloud_Manifest.xml",
         "/robots.txt",
         "/sitemap.xml",
         "/addin",
+        "/addin/",
       ],
     },
     env: {

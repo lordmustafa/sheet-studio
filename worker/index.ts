@@ -25,7 +25,7 @@ function renderSitemap(origin: string): string {
     <priority>1.0</priority>
   </url>
   <url>
-    <loc>${cleanOrigin}/index.html</loc>
+    <loc>${cleanOrigin}/app</loc>
     <changefreq>weekly</changefreq>
     <priority>0.95</priority>
   </url>
@@ -50,13 +50,34 @@ export default {
     const url = new URL(request.url);
     const { pathname, origin, search } = url;
 
-    if (pathname === "/") {
-      const landingUrl = new URL("/landing", origin);
-      return env.ASSETS.fetch(new Request(landingUrl, request));
+    if (pathname === "/" || pathname === "/landing" || pathname === "/landing.html") {
+      const landingUrl = new URL("/landing.html", origin);
+      let resp = await env.ASSETS.fetch(new Request(landingUrl.toString(), request));
+      if (resp.status >= 300 && resp.status < 400) {
+        resp = await env.ASSETS.fetch(new Request(new URL("/landing", origin).toString(), request));
+      }
+      return resp;
     }
 
-    if (pathname === "/app" || pathname === "/app/") {
-      return Response.redirect(`${origin}/index.html${search}`, 302);
+    if (pathname === "/landing/") {
+      return Response.redirect(`${origin}/${search}`, 302);
+    }
+
+    if (pathname === "/app/") {
+      return Response.redirect(`${origin}/app${search}`, 302);
+    }
+
+    if (pathname === "/app" || pathname === "/index.html") {
+      const appUrl = new URL("/index.html", origin);
+      let resp = await env.ASSETS.fetch(new Request(appUrl.toString(), request));
+      if (resp.status >= 300 && resp.status < 400) {
+        resp = await env.ASSETS.fetch(new Request(new URL("/", origin).toString(), request));
+      }
+      return resp;
+    }
+
+    if (pathname === "/addin" || pathname === "/addin/") {
+      return Response.redirect(`${origin}/addin.html${search}`, 302);
     }
 
     if (pathname === "/SheetStudio_Cloud_Manifest.xml") {
@@ -87,10 +108,6 @@ export default {
           "cache-control": "public, max-age=300",
         },
       });
-    }
-
-    if (pathname === "/addin") {
-      return Response.redirect(`${origin}/addin.html`, 302);
     }
 
     return env.ASSETS.fetch(request);

@@ -41,7 +41,7 @@ MAX_UPLOAD_BYTES = 50 * 1024 * 1024  # 50 MB
 # Only the local app / Office add-in (localhost, 127.0.0.1 on any port) and GitHub Pages
 # deployments (https://<user>.github.io) may call this API from a browser. No cookies are used,
 # so credentials are disabled (a wildcard origin + credentials would let any site drive the API).
-ALLOWED_ORIGIN_REGEX = r"^(https?://(localhost|127\.0\.0\.1)(:\d+)?|https://[A-Za-z0-9-]+\.github\.io)$"
+ALLOWED_ORIGIN_REGEX = r"^(https?://(localhost|127\.0\.0\.1)(:\d+)?|https://[A-Za-z0-9-]+\.github\.io|https://sheet-studio\.m0stafa\.dev)$"
 
 app = FastAPI(title="SheetStudio API", version="2.0.0")
 
@@ -1002,9 +1002,18 @@ app.mount("/assets", StaticFiles(directory=str(FRONTEND_DIR / "assets")), name="
 
 
 @app.get("/")
+@app.get("/app")
+@app.get("/app/")
 @app.get("/index.html")
 async def serve_index() -> FileResponse:
     return FileResponse(str(FRONTEND_DIR / "index.html"))
+
+
+@app.get("/landing")
+@app.get("/landing/")
+@app.get("/landing.html")
+async def serve_landing() -> FileResponse:
+    return FileResponse(str(FRONTEND_DIR / "landing.html"))
 
 
 @app.get("/addin")

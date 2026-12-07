@@ -15,10 +15,12 @@ Supports two modes:
 from __future__ import annotations
 
 import argparse
+import json
 import socket
 import sys
 import threading
 import time
+import urllib.request
 import webbrowser
 from pathlib import Path
 
@@ -26,6 +28,36 @@ import uvicorn
 
 from backend.certs import ensure_localhost_certs
 from backend.main import app as fastapi_app
+
+
+def _ensure_stdio_for_frozen_app() -> None:
+    """Redirect None stdout/stderr in PyInstaller --windowed (.app / GUI) builds to a log file
+    so print(), flush(), and uvicorn's TTY checks never crash on launch from Finder/Explorer.
+    """
+    if sys.stdout is not None and sys.stderr is not None:
+        return
+    try:
+        log_dir = Path.home() / ".sheetstudio"
+        log_dir.mkdir(parents=True, exist_ok=True)
+        log_file = open(log_dir / "sheetstudio.log", "a", encoding="utf-8", buffering=1)
+        if sys.stdout is None:
+            sys.stdout = log_file
+        if sys.stderr is None:
+            sys.stderr = log_file
+    except Exception:
+        pass
+
+
+def _is_sheetstudio_already_running(host: str, port: int) -> bool:
+    check_host = "127.0.0.1" if host in ("0.0.0.0", "::") else host
+    try:
+        with urllib.request.urlopen(f"http://{check_host}:{port}/api/health", timeout=0.6) as resp:
+            if resp.status == 200:
+                payload = json.loads(resp.read().decode("utf-8", errors="ignore"))
+                return payload.get("app") == "SheetStudio"
+    except Exception:
+        return False
+    return False
 
 
 def find_available_port(preferred: int = 8000, host: str = "127.0.0.1") -> int:
@@ -40,8 +72,15 @@ def find_available_port(preferred: int = 8000, host: str = "127.0.0.1") -> int:
     return preferred
 
 
-def open_browser_when_ready(url: str) -> None:
-    time.sleep(1.1)
+def open_browser_when_ready(url: str, host: str = "127.0.0.1", port: int = 8000) -> None:
+    check_host = "127.0.0.1" if host in ("0.0.0.0", "::") else host
+    deadline = time.monotonic() + 20.0
+    while time.monotonic() < deadline:
+        try:
+            with socket.create_connection((check_host, port), timeout=0.25):
+                break
+        except OSError:
+            time.sleep(0.15)
     try:
         webbrowser.open(url)
     except Exception:
@@ -49,6 +88,8 @@ def open_browser_when_ready(url: str) -> None:
 
 
 def main() -> None:
+    _ensure_stdio_for_frozen_app()
+
     parser = argparse.ArgumentParser(description="Run SheetStudio on localhost (macOS & Windows).")
     parser.add_argument("--host", default="127.0.0.1", help="Host interface (default: 127.0.0.1)")
     parser.add_argument("--port", type=int, default=None, help="Port (default: 8000 HTTP, 8443 HTTPS/--addin)")
@@ -90,7 +131,17 @@ def main() -> None:
         )
         return
 
-    port = find_available_port(args.port or 8000, args.host)
+    preferred_port = args.port or 8000
+    if args.port is None and _is_sheetstudio_already_running(args.host, preferred_port):
+        existing_url = f"http://{args.host}:{preferred_port}"
+        if not args.no_browser:
+            try:
+                webbrowser.open(existing_url)
+            except Exception:
+                pass
+        return
+
+    port = find_available_port(preferred_port, args.host)
     url = f"http://{args.host}:{port}"
 
     print("=" * 60)
@@ -99,10 +150,11 @@ def main() -> None:
     print("  Tip: Run `python app.py --addin` for inside-Excel Add-in mode.")
     print("  Press Ctrl+C to stop the server.")
     print("=" * 60)
-    sys.stdout.flush()
+    if sys.stdout is not None:
+        sys.stdout.flush()
 
     if not args.no_browser:
-        threading.Thread(target=open_browser_when_ready, args=(url,), daemon=True).start()
+        threading.Thread(target=open_browser_when_ready, args=(url, args.host, port), daemon=True).start()
 
     uvicorn.run(
         "backend.main:app" if args.reload else fastapi_app,

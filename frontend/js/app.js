@@ -215,8 +215,14 @@
 
   async function probeBackend() {
     const host = (window.location.hostname || "").toLowerCase();
-    // Skip network probe completely on static GitHub Pages or file:// so zero 404 console errors occur!
-    if (host.endsWith(".github.io") || host.endsWith(".pages.dev") || window.location.protocol === "file:") {
+    // Skip network probe completely on static cloud deployments or file:// so zero 404 console errors occur!
+    if (
+      host.endsWith(".github.io") ||
+      host.endsWith(".pages.dev") ||
+      host.endsWith(".m0stafa.dev") ||
+      host.endsWith(".workers.dev") ||
+      window.location.protocol === "file:"
+    ) {
       state.browserOnlyMode = true;
       $("msAccountBtn").classList.add("hidden");
       return;
