@@ -423,6 +423,52 @@ class SheetStudioTests(unittest.TestCase):
         # Unknown template returns 404
         self.assertEqual(self.client.get("/api/export/template/nonexistent").status_code, 404)
 
+    def test_bulk_paste_rows_with_new_columns_and_undo(self) -> None:
+        self.client.post("/api/workbook/load-template", json={"template_id": "personal_budget", "lang": "ar"})
+        enc_sh = quote("المصاريف اليومية")
+
+        paste_r = self.client.post(
+            f"/api/sheet/{enc_sh}/paste",
+            json={
+                "new_columns": ["رقم الوصل", "المورد"],
+                "rows": [
+                    {
+                        "التاريخ": "2026-05-01",
+                        "البند / الوصف": "قرطاسية مكتب",
+                        "التصنيف": "عمل",
+                        "المبلغ": "45000",
+                        "رقم الوصل": "REC-101",
+                        "المورد": "مكتبة النهضة",
+                    },
+                    {
+                        "التاريخ": "2026-05-02",
+                        "البند / الوصف": "اشتراك إنترنت",
+                        "التصنيف": "فواتير",
+                        "المبلغ": "35000",
+                        "رقم الوصل": "REC-102",
+                        "المورد": "فايبر نت",
+                    },
+                ],
+                "replace_existing": False,
+            },
+        )
+        self.assertEqual(paste_r.status_code, 200)
+        pdata = paste_r.json()
+        self.assertEqual(pdata["added_rows"], 2)
+        self.assertEqual(pdata["added_columns"], ["رقم الوصل", "المورد"])
+        self.assertIn("رقم الوصل", pdata["sheet"]["columns"])
+        self.assertEqual(pdata["sheet"]["row_count"], 2)
+
+        q = self.client.post(f"/api/sheet/{enc_sh}/query", json={"page": 1, "page_size": 10}).json()
+        self.assertEqual(q["rows"][0]["values"]["المبلغ"], 45000)
+        self.assertEqual(q["rows"][0]["values"]["المورد"], "مكتبة النهضة")
+
+        # Single Undo reverts both the 2 pasted rows AND the 2 newly added columns
+        undo_r = self.client.post(f"/api/sheet/{enc_sh}/undo")
+        self.assertEqual(undo_r.status_code, 200)
+        self.assertEqual(undo_r.json()["sheet"]["row_count"], 0)
+        self.assertNotIn("رقم الوصل", undo_r.json()["sheet"]["columns"])
+
 
 if __name__ == "__main__":
     unittest.main()

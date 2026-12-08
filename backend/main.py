@@ -83,6 +83,12 @@ class RowValuesRequest(BaseModel):
     values: dict[str, Any] = Field(default_factory=dict)
 
 
+class BulkPasteRequest(BaseModel):
+    rows: list[dict[str, Any]] = Field(default_factory=list)
+    new_columns: list[str] = Field(default_factory=list)
+    replace_existing: bool = False
+
+
 class PatchCellRequest(BaseModel):
     column: str
     value: Any = ""
@@ -509,6 +515,19 @@ async def add_row(sheet_name: str, req: RowValuesRequest) -> dict[str, Any]:
         return {"row": store.add_row(sheet_name, req.values), "workbook": store.get_workbook_overview()}
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.post("/api/sheet/{sheet_name}/paste")
+async def paste_rows(sheet_name: str, req: BulkPasteRequest) -> dict[str, Any]:
+    try:
+        return store.bulk_paste_rows(
+            sheet_name=sheet_name,
+            rows=req.rows,
+            new_columns=req.new_columns,
+            replace_existing=req.replace_existing,
+        )
+    except (ValueError, KeyError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 @app.post("/api/sheet/{sheet_name}/rows/delete")

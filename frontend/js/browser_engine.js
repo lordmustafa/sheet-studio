@@ -917,6 +917,45 @@ window.BrowserWorkbookEngine = (function () {
         return { row, workbook: overview() };
       }
 
+      if (sub === "paste" && method === "POST") {
+        const incomingRows = Array.isArray(body.rows) ? body.rows : [];
+        const rawNewCols = Array.isArray(body.new_columns) ? body.new_columns : [];
+        const replaceExisting = Boolean(body.replace_existing);
+        const existingSet = new Set(sh.columns);
+        const addedCols = [];
+        for (const rc of rawNewCols) {
+          const clean = String(rc || "").trim();
+          if (!clean || existingSet.has(clean)) continue;
+          addedCols.push(clean);
+          existingSet.add(clean);
+        }
+        if (!incomingRows.length && !addedCols.length && !replaceExisting) {
+          return { added_rows: 0, added_columns: [], sheet: sheetSummary(sh), workbook: overview() };
+        }
+        pushUndo(sh);
+        if (addedCols.length) {
+          addedCols.forEach((c) => sh.columns.push(c));
+          if (!replaceExisting) {
+            sh.rows.forEach((r) => addedCols.forEach((c) => (r.values[c] = "")));
+          }
+        }
+        if (replaceExisting) {
+          sh.rows = [];
+        }
+        for (const rawRow of incomingRows) {
+          const vals = Object.create(null);
+          sh.columns.forEach((c) => (vals[c] = coerce(rawRow && typeof rawRow === "object" ? rawRow[c] ?? "" : "")));
+          sh.rows.push({ _id: sh.nextId++, values: vals });
+        }
+        store.dirty = true;
+        return {
+          added_rows: incomingRows.length,
+          added_columns: addedCols,
+          sheet: sheetSummary(sh),
+          workbook: overview(),
+        };
+      }
+
       if (sub === "rows/delete") {
         const set = new Set(body.row_ids || []), kept = sh.rows.filter(r => !set.has(r._id));
         const deleted = sh.rows.length - kept.length;

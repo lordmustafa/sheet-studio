@@ -1377,11 +1377,20 @@
           <tr>
             <td colspan="${visibleCols.length + 3}" style="text-align:center;padding:38px;color:var(--text-muted);">
               <div style="margin-bottom:12px;">${escapeHtml(t("emptySheetMsg"))}</div>
-              <button type="button" id="emptySheetAddRowBtn" class="btn btn-primary btn-sm">+ ${escapeHtml(t("addRow"))}</button>
+              <div style="display:inline-flex;gap:8px;flex-wrap:wrap;justify-content:center;">
+                <button type="button" id="emptySheetAddRowBtn" class="btn btn-primary btn-sm">+ ${escapeHtml(t("addRow"))}</button>
+                <button type="button" id="emptySheetPasteBtn" class="btn btn-secondary btn-sm">${escapeHtml(t("pasteFromExcel"))}</button>
+              </div>
             </td>
           </tr>`;
         const emptyAddBtn = tbody.querySelector("#emptySheetAddRowBtn");
         if (emptyAddBtn) emptyAddBtn.addEventListener("click", () => openRowModal(null));
+        const emptyPasteBtn = tbody.querySelector("#emptySheetPasteBtn");
+        if (emptyPasteBtn) {
+          emptyPasteBtn.addEventListener("click", () => {
+            if (window.ExcelPasteUI) window.ExcelPasteUI.open();
+          });
+        }
       } else {
         tbody.innerHTML = `<tr><td colspan="${visibleCols.length + 3}" style="text-align:center;padding:34px;color:var(--text-muted);">${escapeHtml(t("noDataFound"))}</td></tr>`;
       }
@@ -4412,6 +4421,11 @@
 
     // Toolbar Operations
     $("addRowBtn").addEventListener("click", () => openRowModal(null));
+    if ($("pasteExcelBtn")) {
+      $("pasteExcelBtn").addEventListener("click", () => {
+        if (window.ExcelPasteUI) window.ExcelPasteUI.open();
+      });
+    }
     $("addColumnBtn").addEventListener("click", openAddColumnModal);
     if ($("openLookupShortcutBtn")) {
       $("openLookupShortcutBtn").addEventListener("click", () => switchSheetTab("smart"));

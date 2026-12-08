@@ -29,6 +29,7 @@
       delSheetTip: "حذف الشيت",
       searchPh: "ابحث في كل أعمدة الشيت...",
       addRowBtn: "سجل",
+      pasteBtn: "لصق Excel",
       lookupBtn: "ربط Lookup",
       addColBtn: "عمود / معادلة",
       filterBtn: "تصفية",
@@ -86,6 +87,7 @@
       delSheetTip: "Delete Sheet",
       searchPh: "Search across all columns...",
       addRowBtn: "Row",
+      pasteBtn: "Paste Excel",
       lookupBtn: "Lookup",
       addColBtn: "Col / Formula",
       filterBtn: "Filter",
@@ -1696,6 +1698,121 @@
     });
   }
 
+  function openAddinPasteModal(sheet) {
+    const parser = window.ExcelPasteUI;
+    if (!parser) return;
+    const ar = state.lang === "ar";
+    openModal({
+      title: msg(`لصق سجلات وحقول من Excel ← ${sheet.name}`, `Paste Rows & Columns from Excel → ${sheet.name}`),
+      bodyHtml: `
+        <div class="form-group">
+          <label>${msg("الصق الجدول المنسوخ من إكسل (Ctrl+V):", "Paste table copied from Excel (Ctrl+V):")}</label>
+          <textarea id="apRawText" class="input ep-paste-textarea" rows="5" placeholder="${esc(msg("انسخ خلايا من أي ملف إكسل ثم الصقها هنا...", "Copy cells from Excel and paste here..."))}"></textarea>
+        </div>
+        <label class="ep-check-option">
+          <input type="checkbox" id="apHasHeader" checked />
+          <span>${msg("الصف الأول يحتوي على أسماء الحقول (تطابق تلقائي + إضافة حقول جديدة)", "First row has headers (auto-match + add new columns)")}</span>
+        </label>
+        <div id="apSummary" class="muted-text" style="font-size:12px;"></div>
+      `,
+      onMount: (body) => {
+        const ta = body.querySelector("#apRawText");
+        const chk = body.querySelector("#apHasHeader");
+        const sum = body.querySelector("#apSummary");
+        function refresh() {
+          const grid = parser.parseClipboardGrid(ta.value);
+          if (!grid.length) {
+            sum.textContent = msg("بانتظار لصق البيانات...", "Waiting for pasted data...");
+            return;
+          }
+          const maps = parser.buildInitialMappings(grid, chk.checked, sheet.columns, ar);
+          const rowsCnt = chk.checked ? Math.max(0, grid.length - 1) : grid.length;
+          const newColsCnt = maps.filter((m) => m.mode === "new").length;
+          sum.textContent = msg(
+            `تم رصد ${rowsCnt} سطر × ${grid[0].length} حقل${newColsCnt ? ` (منها ${newColsCnt} حقل جديد)` : ""}`,
+            `Detected ${rowsCnt} row(s) × ${grid[0].length} column(s)${newColsCnt ? ` (${newColsCnt} new)` : ""}`
+          );
+        }
+        ta.addEventListener("input", () => {
+          const grid = parser.parseClipboardGrid(ta.value);
+          chk.checked = parser.autoDetectHasHeader(grid, sheet.columns);
+          refresh();
+        });
+        chk.addEventListener("change", refresh);
+        refresh();
+        setTimeout(() => ta.focus(), 40);
+      },
+      buttons: [
+        { label: msg("إلغاء", "Cancel"), onClick: (c) => c() },
+        {
+          label: msg("إدراج البيانات", "Import Data"),
+          variant: "btn-primary",
+          onClick: async (close) => {
+            const raw = $("apRawText").value;
+            const hasHeader = $("apHasHeader").checked;
+            const grid = parser.parseClipboardGrid(raw);
+            const dataRows = hasHeader ? grid.slice(1) : grid;
+            if (!dataRows.length) {
+              showToast(msg("لا توجد سطور لإدراجها", "No data rows to import"), "warn");
+              return;
+            }
+            const maps = parser.buildInitialMappings(grid, hasHeader, sheet.columns, ar);
+            const finalCols = [...sheet.columns];
+            const taken = new Set(finalCols);
+            const colTargets = maps.map((m, i) => {
+              if (m.mode === "existing" && m.targetCol) return m.targetCol;
+              let base = String(m.newName || "").trim() || `Col ${i + 1}`;
+              let u = base, k = 2;
+              while (taken.has(u)) u = `${base} (${k++})`;
+              taken.add(u);
+              finalCols.push(u);
+              return u;
+            });
+            const addedColCount = finalCols.length - sheet.columns.length;
+            const matrix = dataRows.map((cells) => {
+              const rowObj = {};
+              colTargets.forEach((colName, idx) => { rowObj[colName] = coerceVal(cells[idx] ?? ""); });
+              return finalCols.map((c) => rowObj[c] ?? "");
+            });
+
+            close();
+            if (state.isExcelHost) {
+              setLoading(true, msg("جاري كتابة البيانات في Excel...", "Writing rows to Excel..."));
+              try {
+                await Excel.run(async (context) => {
+                  const ws = context.workbook.worksheets.getItem(sheet.name);
+                  if (addedColCount > 0) {
+                    const hdrRange = ws.getRangeByIndexes(sheet.headerRowIdx, sheet.startColIdx, 1, finalCols.length);
+                    hdrRange.values = [finalCols];
+                    hdrRange.format.font.bold = true;
+                  }
+                  const lastExcelRow = sheet.rows.length
+                    ? Math.max(...sheet.rows.map((r) => r._excelRow)) + 1
+                    : sheet.headerRowIdx + 1;
+                  const outRange = ws.getRangeByIndexes(lastExcelRow, sheet.startColIdx, matrix.length, finalCols.length);
+                  outRange.values = matrix;
+                  outRange.format.autofitColumns();
+                  await context.sync();
+                });
+                await syncFromExcel(false);
+              } finally {
+                setLoading(false);
+              }
+            } else {
+              const existingMatrix = sheet.rows.map((r) => finalCols.map((c) => r.values[c] ?? ""));
+              const rebuilt = parseGridToSheet(sheet.name, [finalCols, ...existingMatrix, ...matrix], sheet.headerRowIdx, sheet.startColIdx);
+              const idx = state.sheets.findIndex((s) => s.name === sheet.name);
+              if (idx >= 0) state.sheets[idx] = rebuilt;
+              renderSheetStrip();
+              renderActiveSheet();
+            }
+            showToast(msg(`تم لصق ${matrix.length} سطر بنجاح ✓`, `Imported ${matrix.length} row(s) ✓`));
+          },
+        },
+      ],
+    });
+  }
+
   async function applyAddinTemplate(templateId) {
     const loc = state.lang === "en" ? "en" : "ar";
     const catalog = window.EXCEL_TEMPLATES_CATALOG || [];
@@ -1893,6 +2010,12 @@
     });
 
     $("addinAddRowBtn").addEventListener("click", () => { const sh = getActiveSheet(); if (sh) openRowModal(sh, null); });
+    if ($("addinPasteBtn")) {
+      $("addinPasteBtn").addEventListener("click", () => {
+        const sh = getActiveSheet();
+        if (sh) openAddinPasteModal(sh);
+      });
+    }
     if ($("addinLookupBtn")) {
       $("addinLookupBtn").addEventListener("click", () => {
         const sh = getActiveSheet();

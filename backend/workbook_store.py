@@ -930,6 +930,58 @@ class WorkbookStore:
             self.dirty = True
             return new_row
 
+    def bulk_paste_rows(
+        self,
+        sheet_name: str,
+        rows: list[dict[str, Any]],
+        new_columns: Optional[list[str]] = None,
+        replace_existing: bool = False,
+    ) -> dict[str, Any]:
+        with self._lock:
+            sheet = self._get_sheet(sheet_name)
+            added_cols: list[str] = []
+            existing_set = set(sheet.columns)
+            for raw_col in new_columns or []:
+                clean_col = str(raw_col or "").strip()
+                if not clean_col or clean_col in existing_set:
+                    continue
+                added_cols.append(clean_col)
+                existing_set.add(clean_col)
+
+            if not rows and not added_cols and not replace_existing:
+                return {
+                    "added_rows": 0,
+                    "added_columns": [],
+                    "sheet": sheet.summary_meta(),
+                    "workbook": self.get_workbook_overview(),
+                }
+
+            sheet.push_undo()
+            if added_cols:
+                for col_name in added_cols:
+                    sheet.columns.append(col_name)
+                if not replace_existing:
+                    for existing_row in sheet.rows:
+                        for col_name in added_cols:
+                            existing_row["values"][col_name] = ""
+
+            if replace_existing:
+                sheet.rows = []
+
+            for raw_vals in rows:
+                vals_dict = raw_vals if isinstance(raw_vals, dict) else {}
+                coerced_vals = {col: _coerce_input_value(vals_dict.get(col, "")) for col in sheet.columns}
+                sheet.rows.append({"_id": sheet.next_id, "values": coerced_vals})
+                sheet.next_id += 1
+
+            self.dirty = True
+            return {
+                "added_rows": len(rows),
+                "added_columns": added_cols,
+                "sheet": sheet.summary_meta(),
+                "workbook": self.get_workbook_overview(),
+            }
+
     def update_row(self, sheet_name: str, row_id: int, values: dict[str, Any]) -> dict[str, Any]:
         with self._lock:
             sheet = self._get_sheet(sheet_name)
