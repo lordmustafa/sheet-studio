@@ -598,3 +598,140 @@ test("dashboard comparison and overrides handle empty data, unsupported charts, 
   assert.equal(c.items.length, 2); assert.equal(c.items[1].label, "أخرى / Other");
   assert.equal(c.items.reduce((sum, i) => sum + i.value, 0), c.grand_total);
 });
+
+test("Excel _host_Info URL never falls back to Enterprise demo on slow Office.onReady and opens Fullscreen Studio dialog", async () => {
+  const elements = new Map(), timers = [], childMsgs = [], rangeWrites = [];
+  let readyCb, dialogMsgCb, openedDialogOpts, openedDialogUrl;
+  function el() {
+    const events = new Map(), classes = new Set();
+    return {
+      events, dataset: {}, style: {}, children: [], value: "", textContent: "", checked: false,
+      set innerHTML(v) { this.html = v; this.children = []; }, get innerHTML() { return this.html || ""; },
+      classList: { add: c => classes.add(c), remove: c => classes.delete(c), contains: c => classes.has(c),
+        toggle(c, f) { if (f) classes.add(c); else classes.delete(c); } },
+      setAttribute() {}, appendChild(ch) { this.children.push(ch); }, querySelectorAll: () => [],
+      querySelector: k => k.startsWith("#") ? byId(k.slice(1)) : el(),
+      addEventListener(n, cb) { if (!events.has(n)) events.set(n, []); events.get(n).push(cb); },
+      async fire(n = "click") { for (const cb of events.get(n) || []) await cb({ target: this }); },
+    };
+  }
+  function byId(id) { if (!elements.has(id)) elements.set(id, el()); return elements.get(id); }
+  const range = {
+    isNullObject: false,
+    values: [["Product", "Qty"], ["Laptop", 5]],
+    numberFormat: [["General", "General"], ["General", "General"]],
+    text: [["Product", "Qty"], ["Laptop", "5"]],
+    rowIndex: 0, columnIndex: 0, load() {},
+  };
+  const ws = {
+    name: "MyRealSheet", id: "{REAL1}", visibility: "Visible", load() {}, activate() {},
+    getUsedRangeOrNullObject: () => range,
+    getRangeByIndexes: (r, c, h, w) => ({
+      format: { font: {}, fill: {}, autofitColumns() {} },
+      clear() {},
+      set values(v) { rangeWrites.push({ r, c, h, w, v }); },
+    }),
+  };
+  const worksheets = { items: [ws], load() {}, getItem: () => ws, getActiveWorksheet: () => ws, add: () => ws, onActivated: { add() {} } };
+  const window = {
+    location: { href: "https://sheet-studio.m0stafa.dev/addin.html?v=1.2.0&_host_Info=Excel$Mac$16.01$en-US", origin: "https://sheet-studio.m0stafa.dev" },
+    addEventListener() {},
+    SheetFormat: format,
+    ExcelCharts: { render() {}, fmtNum: String },
+    BrowserAnalytics: analytics,
+    BrowserWorkbookEngine: { DEMO_SHEETS: [{ name: "EnterpriseDemo", columns: ["Demo"], rows: [["bad"]] }] },
+  };
+  const Office = {
+    HostType: { Excel: "Excel" },
+    PlatformType: { Mac: "Mac", OfficeOnline: "OfficeOnline" },
+    AsyncResultStatus: { Succeeded: "succeeded" },
+    EventType: { DialogMessageReceived: "dlg_msg", DialogEventReceived: "dlg_ev" },
+    context: {
+      platform: "Mac",
+      ui: {
+        displayDialogAsync(url, opts, cb) {
+          openedDialogUrl = url;
+          openedDialogOpts = opts;
+          cb({
+            status: "succeeded",
+            value: {
+              messageChild(m) { childMsgs.push(JSON.parse(m)); },
+              addEventHandler(ev, handler) { if (ev === "dlg_msg") dialogMsgCb = handler; },
+              close() {},
+            },
+          });
+        },
+      },
+    },
+    onReady(cb) { readyCb = cb; },
+  };
+  const ctx = vm.createContext({
+    window, URL, Date,
+    document: { createElement: el, getElementById: byId, querySelectorAll: () => [], documentElement: el(), referrer: "" },
+    localStorage: { getItem: () => "ar", setItem() {} },
+    Office,
+    Excel: {
+      ClearApplyTo: { contents: "Contents" },
+      async run(cb) {
+        return cb({
+          workbook: {
+            worksheets,
+            functions: { date() { throw new Error("ApiNotSupported"); } },
+          },
+          async sync() {},
+        });
+      },
+    },
+    setTimeout(fn, ms) { timers.push({ fn, ms }); },
+  });
+  vm.runInContext(scripts.office_adapter, ctx);
+
+  // Even after 1800ms timeout, EnterpriseDemo must NEVER be loaded inside Excel URL
+  timers.find(t => t.ms === 1800).fn();
+  await new Promise(r => setImmediate(r));
+  assert.notEqual(byId("addinActiveSheetTitle").textContent, "EnterpriseDemo");
+
+  // Once Office.onReady resolves, real open sheet loads even if workbook.functions.date throws
+  readyCb({ host: "Excel" });
+  await new Promise(r => setImmediate(r));
+  assert.equal(byId("addinActiveSheetTitle").textContent, "MyRealSheet");
+
+  // Clicking Fullscreen opens 92%x90% Office Dialog and syncs two-way
+  await byId("addinFullscreenBtn").fire("click");
+  assert.match(openedDialogUrl, /index\.html\?excelDialog=1/);
+  assert.deepEqual(plain(openedDialogOpts), { height: 90, width: 92, displayInIframe: false });
+
+  await dialogMsgCb({ message: JSON.stringify({ type: "SS_DIALOG_READY" }) });
+  assert.equal(childMsgs.at(-1).type, "SS_WORKBOOK_SNAPSHOT");
+  assert.equal(childMsgs.at(-1).payload.sheets[0].name, "MyRealSheet");
+
+  await dialogMsgCb({
+    message: JSON.stringify({
+      type: "SS_APPLY_SNAPSHOT",
+      activeSheetName: "MyRealSheet",
+      payload: {
+        sheets: [{ name: "MyRealSheet", columns: ["Product", "Qty"], rows: [{ _id: 1, values: { Product: "Monitor", Qty: 12 } }] }],
+      },
+    }),
+  });
+  await new Promise(r => setImmediate(r));
+  assert.equal(rangeWrites.length, 1);
+  assert.deepEqual(plain(rangeWrites[0].v), [["Product", "Qty"], ["Monitor", 12]]);
+});
+
+test("BrowserWorkbookEngine snapshot import/export and mutation hooks support Fullscreen Excel sync", async () => {
+  const e = engine();
+  const mutations = [];
+  e.window.BrowserWorkbookEngine.onMutation(p => mutations.push(p));
+  const wb = e.window.BrowserWorkbookEngine.importWorkbookSnapshot({
+    filename: "LiveExcel.xlsx",
+    sheets: [{ name: "Sales", columns: ["Item", "Total"], rows: [{ _id: 1, values: { Item: "Phone", Total: 900 } }] }],
+  });
+  assert.equal(wb.sheets[0].name, "Sales");
+  assert.equal(wb.sheets[0].row_count, 1);
+  await e.api("/api/sheet/Sales/rows", { values: { Item: "Tablet", Total: 600 } }, "POST");
+  assert.equal(mutations.length, 1);
+  const snap = e.window.BrowserWorkbookEngine.exportWorkbookSnapshot();
+  assert.equal(snap.sheets[0].rows.length, 2);
+  assert.equal(snap.sheets[0].rows[1].values.Item, "Tablet");
+});

@@ -7,17 +7,17 @@
   xsi:type="TaskPaneApp">
 
   <Id>c9e6d814-7a3b-4c2f-9f54-6b2e91f84a22</Id>
-  <Version>1.0.0.0</Version>
+  <Version>1.2.0.0</Version>
   <ProviderName>SheetStudio</ProviderName>
   <DefaultLocale>en-US</DefaultLocale>
   <DisplayName DefaultValue="SheetStudio" />
-  <Description DefaultValue="Zero-code multi-sheet operations studio inside Microsoft Excel: CRUD, filters, formulas, cleaning, analytics, pivot tables, and charts." />
-  <IconUrl DefaultValue="https://lordmustafa.github.io/sheet-studio/assets/icon-32.png" />
-  <HighResolutionIconUrl DefaultValue="https://lordmustafa.github.io/sheet-studio/assets/icon-80.png" />
-  <SupportUrl DefaultValue="https://lordmustafa.github.io/sheet-studio/" />
+  <Description DefaultValue="Zero-code multi-sheet operations studio inside Microsoft Excel: live CRUD, Smart Dashboards, Fullscreen Studio, formulas, cleaning, analytics, pivot tables, and 12 chart types." />
+  <IconUrl DefaultValue="https://sheet-studio.m0stafa.dev/assets/icon-32.png" />
+  <HighResolutionIconUrl DefaultValue="https://sheet-studio.m0stafa.dev/assets/icon-80.png" />
+  <SupportUrl DefaultValue="https://sheet-studio.m0stafa.dev/" />
 
   <AppDomains>
-    <AppDomain>https://lordmustafa.github.io</AppDomain>
+    <AppDomain>https://sheet-studio.m0stafa.dev</AppDomain>
   </AppDomains>
 
   <Hosts>
@@ -31,7 +31,7 @@
   </Requirements>
 
   <DefaultSettings>
-    <SourceLocation DefaultValue="https://lordmustafa.github.io/sheet-studio/addin.html" />
+    <SourceLocation DefaultValue="https://sheet-studio.m0stafa.dev/addin.html?v=1.2.0" />
   </DefaultSettings>
 
   <Permissions>ReadWriteDocument</Permissions>
@@ -81,13 +81,13 @@
 
     <Resources>
       <bt:Images>
-        <bt:Image id="Icon.16x16" DefaultValue="https://lordmustafa.github.io/sheet-studio/assets/icon-16.png" />
-        <bt:Image id="Icon.32x32" DefaultValue="https://lordmustafa.github.io/sheet-studio/assets/icon-32.png" />
-        <bt:Image id="Icon.80x80" DefaultValue="https://lordmustafa.github.io/sheet-studio/assets/icon-80.png" />
+        <bt:Image id="Icon.16x16" DefaultValue="https://sheet-studio.m0stafa.dev/assets/icon-16.png" />
+        <bt:Image id="Icon.32x32" DefaultValue="https://sheet-studio.m0stafa.dev/assets/icon-32.png" />
+        <bt:Image id="Icon.80x80" DefaultValue="https://sheet-studio.m0stafa.dev/assets/icon-80.png" />
       </bt:Images>
       <bt:Urls>
-        <bt:Url id="GetStarted.LearnMoreUrl" DefaultValue="https://lordmustafa.github.io/sheet-studio/" />
-        <bt:Url id="Taskpane.Url" DefaultValue="https://lordmustafa.github.io/sheet-studio/addin.html" />
+        <bt:Url id="GetStarted.LearnMoreUrl" DefaultValue="https://sheet-studio.m0stafa.dev/" />
+        <bt:Url id="Taskpane.Url" DefaultValue="https://sheet-studio.m0stafa.dev/addin.html?v=1.2.0" />
       </bt:Urls>
       <bt:ShortStrings>
         <bt:String id="GetStarted.Title" DefaultValue="SheetStudio Studio Ready" />
@@ -95,8 +95,8 @@
         <bt:String id="TaskpaneButton.Label" DefaultValue="SheetStudio Studio" />
       </bt:ShortStrings>
       <bt:LongStrings>
-        <bt:String id="GetStarted.Description" DefaultValue="Open SheetStudio Studio from the Home tab to manage every sheet with CRUD, filters, formulas, analytics, pivot tables, and charts." />
-        <bt:String id="TaskpaneButton.Tooltip" DefaultValue="Open SheetStudio Studio panel to inspect, edit, analyze, and chart every worksheet live inside Excel." />
+        <bt:String id="GetStarted.Description" DefaultValue="Open SheetStudio Studio from the Home tab (with 1-click Fullscreen mode) to manage every sheet with CRUD, Smart Dashboards, formulas, analytics, pivot tables, and 12 charts." />
+        <bt:String id="TaskpaneButton.Tooltip" DefaultValue="Open SheetStudio Studio panel (or expand Fullscreen) to inspect, edit, analyze, and chart every open worksheet live inside Excel." />
       </bt:LongStrings>
     </Resources>
   </VersionOverrides>

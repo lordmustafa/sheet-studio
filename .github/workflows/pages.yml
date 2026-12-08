@@ -16,8 +16,8 @@ concurrency:
 
 env:
   # Canonical deployment the committed manifests / sitemap / robots.txt point at.
-  UPSTREAM_BASE_URL: https://lordmustafa.github.io/sheet-studio
-  UPSTREAM_ORIGIN: https://lordmustafa.github.io
+  UPSTREAM_BASE_URL: https://sheet-studio.m0stafa.dev
+  UPSTREAM_ORIGIN: https://sheet-studio.m0stafa.dev
 
 jobs:
   deploy:
@@ -69,7 +69,9 @@ jobs:
             # Forks: re-point the canonical upstream URLs at this repository's Pages site.
             # On the main repository these are identical, so the files are left unchanged.
             if [ "${CLEAN_BASE}" != "${UPSTREAM_BASE_URL}" ]; then
+              sed -i "s|<AppDomain>${UPSTREAM_ORIGIN}</AppDomain>|<AppDomain>${CLEAN_ORIGIN}</AppDomain>|g" "$f"
               sed -i "s|${UPSTREAM_BASE_URL}|${CLEAN_BASE}|g; s|${UPSTREAM_ORIGIN}|${CLEAN_ORIGIN}|g" "$f"
+              sed -i "s|https://lordmustafa.github.io/sheet-studio|${CLEAN_BASE}|g; s|https://lordmustafa.github.io|${CLEAN_ORIGIN}|g" "$f"
             fi
           done
 

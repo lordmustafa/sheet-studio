@@ -1,9 +1,35 @@
 import { env } from "cloudflare:workers";
 import manifestTemplate from "../addin/manifest.cloud.xml?raw";
 
+const OFFICE_CSP =
+  "default-src 'self'; " +
+  "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://appsforoffice.microsoft.com https://ajax.aspnetcdn.com https://cdn.sheetjs.com https://*.office.net https://*.cdn.office.net https://*.msecnd.net https://*.office.com https://*.office365.com https://*.microsoft.com; " +
+  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; " +
+  "font-src 'self' https://fonts.gstatic.com data:; " +
+  "img-src 'self' data: blob: https:; " +
+  "connect-src 'self' https:; " +
+  "frame-ancestors https://*.office.com https://*.office365.com https://*.officeapps.live.com https://*.sharepoint.com https://*.live.com https://*.microsoft.com 'self'; " +
+  "base-uri 'self'; object-src 'none'; upgrade-insecure-requests";
+
+function withOfficeHtmlHeaders(resp: Response): Response {
+  const headers = new Headers(resp.headers);
+  headers.delete("x-frame-options");
+  headers.set("content-security-policy", OFFICE_CSP);
+  headers.set("cache-control", "no-cache, must-revalidate");
+  headers.set("strict-transport-security", "max-age=31536000; includeSubDomains");
+  headers.set("x-content-type-options", "nosniff");
+  headers.set("referrer-policy", "strict-origin-when-cross-origin");
+  return new Response(resp.body, {
+    status: resp.status,
+    statusText: resp.statusText,
+    headers,
+  });
+}
+
 function renderManifest(origin: string): string {
   const cleanOrigin = origin.replace(/\/+$/, "");
   return manifestTemplate
+    .replaceAll("https://sheet-studio.m0stafa.dev", cleanOrigin)
     .replaceAll("https://lordmustafa.github.io/sheet-studio", cleanOrigin)
     .replaceAll("https://lordmustafa.github.io", cleanOrigin)
     .replaceAll("__SITE_BASE_URL__", cleanOrigin)
@@ -73,11 +99,17 @@ export default {
       if (resp.status >= 300 && resp.status < 400) {
         resp = await env.ASSETS.fetch(new Request(new URL("/", origin).toString(), request));
       }
-      return resp;
+      return withOfficeHtmlHeaders(resp);
     }
 
     if (pathname === "/addin" || pathname === "/addin/") {
       return Response.redirect(`${origin}/addin.html${search}`, 302);
+    }
+
+    if (pathname === "/addin.html") {
+      const addinUrl = new URL("/addin.html", origin);
+      const resp = await env.ASSETS.fetch(new Request(addinUrl.toString(), request));
+      return withOfficeHtmlHeaders(resp);
     }
 
     if (pathname === "/SheetStudio_Cloud_Manifest.xml") {
@@ -85,7 +117,7 @@ export default {
         headers: {
           ...SECURITY_HEADERS,
           "content-type": "application/xml; charset=utf-8",
-          "cache-control": "public, max-age=300",
+          "cache-control": "no-cache, must-revalidate",
         },
       });
     }

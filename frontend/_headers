@@ -3,9 +3,16 @@
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin
   Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()
-  X-Frame-Options: SAMEORIGIN
-  Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.sheetjs.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob:; connect-src 'self' https:; frame-ancestors 'self'; base-uri 'self'; object-src 'none'; upgrade-insecure-requests
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://appsforoffice.microsoft.com https://ajax.aspnetcdn.com https://cdn.sheetjs.com https://*.office.net https://*.cdn.office.net https://*.msecnd.net https://*.office.com https://*.office365.com https://*.microsoft.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; connect-src 'self' https:; frame-ancestors https://*.office.com https://*.office365.com https://*.officeapps.live.com https://*.sharepoint.com https://*.live.com https://*.microsoft.com 'self'; base-uri 'self'; object-src 'none'; upgrade-insecure-requests
 
 /addin.html
   ! X-Frame-Options
-  Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline' https://appsforoffice.microsoft.com https://cdn.sheetjs.com https://*.office.net https://*.msecnd.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; connect-src 'self' https:; frame-ancestors https://*.office.com https://*.officeapps.live.com https://*.sharepoint.com https://*.live.com https://*.microsoft.com 'self'; base-uri 'self'; object-src 'none'; upgrade-insecure-requests
+  ! Content-Security-Policy
+  Cache-Control: no-cache, must-revalidate
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://appsforoffice.microsoft.com https://ajax.aspnetcdn.com https://cdn.sheetjs.com https://*.office.net https://*.cdn.office.net https://*.msecnd.net https://*.office.com https://*.office365.com https://*.microsoft.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; connect-src 'self' https:; frame-ancestors https://*.office.com https://*.office365.com https://*.officeapps.live.com https://*.sharepoint.com https://*.live.com https://*.microsoft.com 'self'; base-uri 'self'; object-src 'none'; upgrade-insecure-requests
+
+/index.html
+  ! X-Frame-Options
+  ! Content-Security-Policy
+  Cache-Control: no-cache, must-revalidate
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://appsforoffice.microsoft.com https://ajax.aspnetcdn.com https://cdn.sheetjs.com https://*.office.net https://*.cdn.office.net https://*.msecnd.net https://*.office.com https://*.office365.com https://*.microsoft.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; connect-src 'self' https:; frame-ancestors https://*.office.com https://*.office365.com https://*.officeapps.live.com https://*.sharepoint.com https://*.live.com https://*.microsoft.com 'self'; base-uri 'self'; object-src 'none'; upgrade-insecure-requests

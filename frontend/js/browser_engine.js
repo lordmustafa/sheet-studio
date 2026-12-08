@@ -632,8 +632,107 @@ window.BrowserWorkbookEngine = (function () {
     return { column: plans[0].column, format: plans[0].format, converted_count, failed_count, sheet: sheetSummary(sh), workbook: overview() };
   }
 
+  const mutationListeners = new Set();
+  function onMutation(cb) {
+    if (typeof cb === "function") mutationListeners.add(cb);
+    return () => mutationListeners.delete(cb);
+  }
+  function notifyMutation(path) {
+    for (const cb of mutationListeners) {
+      try {
+        cb(path);
+      } catch {
+        // ignore listener errors
+      }
+    }
+  }
+
+  function importWorkbookSnapshot(snap = {}) {
+    const sheetsArr = Array.isArray(snap.sheets) ? snap.sheets : [];
+    const imported = new Map();
+    for (const s of sheetsArr) {
+      const safe = analytics.uniqueName(String(s.name || "Sheet"), imported.keys());
+      const cols = Array.isArray(s.columns) && s.columns.length ? s.columns.map((c) => String(c)) : ["Column 1"];
+      const rawRows = Array.isArray(s.rows) ? s.rows : [];
+      let nextId = 1;
+      const rows = rawRows.map((r) => {
+        const vals = Object.create(null);
+        const src = r && typeof r === "object" && !Array.isArray(r) && r.values ? r.values : r;
+        if (Array.isArray(src)) {
+          cols.forEach((col, i) => {
+            vals[col] = src[i] ?? "";
+          });
+        } else if (src && typeof src === "object") {
+          cols.forEach((col) => {
+            vals[col] = src[col] ?? "";
+          });
+        } else {
+          cols.forEach((col) => {
+            vals[col] = "";
+          });
+        }
+        return { _id: nextId++, values: vals };
+      });
+      const column_formats = Object.assign(Object.create(null), s.column_formats || {});
+      imported.set(safe, {
+        name: safe,
+        columns: cols,
+        rows,
+        nextId,
+        column_formats,
+        is_dashboard: Boolean(s.is_dashboard),
+        dashboard_payload: s.dashboard_payload || null,
+        headerRowIdx: Number.isInteger(s.headerRowIdx) ? s.headerRowIdx : 0,
+        startColIdx: Number.isInteger(s.startColIdx) ? s.startColIdx : 0,
+        undo: [],
+        redo: [],
+      });
+    }
+    if (!imported.size) {
+      imported.set("Sheet1", { name: "Sheet1", columns: ["Column 1"], rows: [], nextId: 1, column_formats: Object.create(null), undo: [], redo: [] });
+    }
+    store.sheets = imported;
+    store.filename = snap.filename || "Excel Live Workbook";
+    store.source_url = null;
+    store.provider = "excel_live";
+    store.loaded_at = new Date().toISOString().slice(0, 19).replace("T", " ");
+    store.dirty = false;
+    return overview();
+  }
+
+  function exportWorkbookSnapshot() {
+    return {
+      filename: store.filename || "Excel Live Workbook",
+      sheets: Array.from(store.sheets.values()).map((sh) => ({
+        name: sh.name,
+        columns: [...sh.columns],
+        column_formats: sh.column_formats ? JSON.parse(JSON.stringify(sh.column_formats)) : {},
+        is_dashboard: Boolean(sh.is_dashboard),
+        dashboard_payload: sh.dashboard_payload ? JSON.parse(JSON.stringify(sh.dashboard_payload)) : null,
+        headerRowIdx: Number.isInteger(sh.headerRowIdx) ? sh.headerRowIdx : 0,
+        startColIdx: Number.isInteger(sh.startColIdx) ? sh.startColIdx : 0,
+        rows: sh.rows.map((r) => ({ _id: r._id, values: { ...r.values } })),
+      })),
+    };
+  }
+
   // Handle virtual REST API calls in pure browser mode
+  const READONLY_API_RE = /(\/query|\/smart-dashboard|\/cross-analytics|\/pivot|\/chart|\/columns\/format\/preview|\/api\/history|\/api\/auth\/|\/api\/templates)(\?|$)/;
+
   async function handleApi(path, options = {}) {
+    const method = (options.method || "GET").toUpperCase();
+    const res = await handleApiCore(path, options);
+    if (
+      method !== "GET" &&
+      !READONLY_API_RE.test(path) &&
+      (path !== "/api/smart/compare-sheets" || (res && res.saved_sheet_name))
+    ) {
+      notifyMutation(path);
+    }
+    return res;
+  }
+
+  async function handleApiCore(path, options = {}) {
     const method = (options.method || "GET").toUpperCase();
     const body = options.body instanceof FormData
       ? options.body
@@ -1384,5 +1483,14 @@ window.BrowserWorkbookEngine = (function () {
     throw new Error(`Unsupported browser-mode endpoint: ${path}`);
   }
 
-  return { DEMO_SHEETS, getTemplatesList, handleApi, triggerExport, triggerTemplateExport };
+  return {
+    DEMO_SHEETS,
+    getTemplatesList,
+    handleApi,
+    triggerExport,
+    triggerTemplateExport,
+    importWorkbookSnapshot,
+    exportWorkbookSnapshot,
+    onMutation,
+  };
 })();

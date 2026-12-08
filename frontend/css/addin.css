@@ -66,6 +66,36 @@ body.addin-body {
   gap: 5px;
 }
 
+.addin-expand-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(16, 185, 129, 0.45);
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.2), rgba(5, 150, 105, 0.12));
+  color: var(--accent);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all var(--transition);
+}
+
+.addin-expand-btn svg {
+  width: 13.5px;
+  height: 13.5px;
+  flex-shrink: 0;
+}
+
+.addin-expand-btn:hover {
+  background: linear-gradient(135deg, #10b981, #059669);
+  color: #ffffff;
+  border-color: #10b981;
+}
+
 /* Preview Banner (only shown when opened outside Excel) */
 .addin-preview-banner {
   background: rgba(245, 158, 11, 0.12);
@@ -128,10 +158,10 @@ body.addin-body {
   background: rgba(0, 0, 0, 0.14);
 }
 
-/* Sub-tabs compact */
+/* Sub-tabs compact (5 tabs) */
 .addin-tabs {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 4px;
   padding: 8px 10px;
   background: var(--bg-subtle);
@@ -240,7 +270,30 @@ body.addin-body {
 }
 
 .addin-table-wrap .table-scroll {
-  max-height: 390px;
+  max-height: calc(100vh - 285px);
+  min-height: 240px;
+}
+
+.addin-dash-charts-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 10px;
+}
+
+@media (min-width: 760px) {
+  .addin-main {
+    padding: 16px 20px;
+  }
+  .addin-tabs {
+    padding: 8px 20px;
+  }
+  .addin-tab-btn {
+    flex-direction: row;
+    justify-content: center;
+    gap: 6px;
+    font-size: 12.5px;
+    padding: 8px 10px;
+  }
 }
 
 .addin-table-wrap .data-table {

@@ -29,6 +29,7 @@ export default defineConfig({
         "/sitemap.xml",
         "/addin",
         "/addin/",
+        "/addin.html",
       ],
     },
     env: {

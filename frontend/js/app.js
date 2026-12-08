@@ -6,14 +6,20 @@
     "#06b6d4", "#f97316", "#6366f1", "#14b8a6", "#ef4444",
   ];
 
+  const INIT_PARAMS = new URLSearchParams(window.location.search);
+  const IS_EXCEL_DIALOG = INIT_PARAMS.get("excelDialog") === "1";
+
   const state = {
-    lang: (new URLSearchParams(window.location.search).get("lang") || localStorage.getItem("ep_lang") || "ar").toLowerCase() === "en" ? "en" : "ar",
-    theme: localStorage.getItem("ep_theme") || "dark",
+    lang: (INIT_PARAMS.get("lang") || localStorage.getItem("ep_lang") || "ar").toLowerCase() === "en" ? "en" : "ar",
+    theme: ["light", "dark"].includes((INIT_PARAMS.get("theme") || "").toLowerCase())
+      ? INIT_PARAMS.get("theme").toLowerCase()
+      : localStorage.getItem("ep_theme") || "dark",
     browserOnlyMode: false,
     workbook: null,
     view: "welcome", // welcome | overview | cross_analytics | sheet
     activeSheet: null,
     activeTab: "data", // data | dashboard | smart | analytics | pivot | charts
+    lastInsightsTab: "dashboard",
     activeSmartTool: "lookup", // lookup | compare | rollup | append | filter | splitSheet | rules | transform | recipes
     pendingSmartPrefill: null,
     sheetState: {}, // per-sheet { search, filters, sortBy, sortDir, page, pageSize, hiddenCols, selectedIds }
@@ -466,11 +472,62 @@
 
   // --- Sidebar & Navigation ---
 
+  function renderWorkbookBars() {
+    const wb = state.workbook;
+    const hasWb = Boolean(wb && wb.loaded);
+    const inWorkspace = hasWb && state.view !== "welcome";
+
+    if ($("topbarWelcomeContext")) $("topbarWelcomeContext").classList.toggle("hidden", inWorkspace);
+    if ($("topbarWorkbookContext")) $("topbarWorkbookContext").classList.toggle("hidden", !inWorkspace);
+    if ($("topbarExportWbBtn")) $("topbarExportWbBtn").classList.toggle("hidden", !inWorkspace);
+    if ($("workbookSheetsBar")) $("workbookSheetsBar").classList.toggle("hidden", !inWorkspace);
+
+    if (!hasWb) return;
+
+    if ($("topbarWbName")) {
+      $("topbarWbName").textContent = wb.filename || "workbook.xlsx";
+      $("topbarWbName").title = wb.filename || "";
+    }
+    if ($("topbarDirtyDot")) $("topbarDirtyDot").classList.toggle("hidden", !wb.dirty);
+
+    if ($("bottomOverviewTab")) $("bottomOverviewTab").classList.toggle("active", state.view === "overview");
+    if ($("bottomCrossAnalyticsTab")) $("bottomCrossAnalyticsTab").classList.toggle("active", state.view === "cross_analytics");
+
+    const bottomList = $("bottomSheetTabsList");
+    if (bottomList) {
+      bottomList.innerHTML = "";
+      let activeBtn = null;
+      wb.sheets.forEach((s, idx) => {
+        const color = SHEET_COLORS[idx % SHEET_COLORS.length];
+        const isActive = state.view === "sheet" && state.activeSheet === s.name;
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = `wb-sheet-tab ${isActive ? "active" : ""}`;
+        btn.title = `${s.name} (${s.row_count})`;
+        btn.innerHTML = `
+          <span class="sheet-dot" style="background:${color}"></span>
+          <span>${escapeHtml(s.name)}</span>
+          <span class="wb-tab-count">${s.row_count}</span>
+        `;
+        btn.addEventListener("click", () => openSheetPage(s.name));
+        bottomList.appendChild(btn);
+        if (isActive) activeBtn = btn;
+      });
+      if (activeBtn && typeof activeBtn.scrollIntoView === "function") {
+        requestAnimationFrame(() => {
+          activeBtn.scrollIntoView({ block: "nearest", inline: "nearest" });
+        });
+      }
+    }
+  }
+
   function renderSidebar() {
     const wb = state.workbook;
     const list = $("sheetNavList");
     const countEl = $("sidebarSheetCount");
     const footer = $("sidebarFooter");
+
+    renderWorkbookBars();
 
     if (!wb || !wb.loaded) {
       countEl.textContent = "0";
@@ -523,10 +580,8 @@
     $("overviewView").classList.toggle("hidden", viewName !== "overview");
     if ($("crossAnalyticsView")) $("crossAnalyticsView").classList.toggle("hidden", viewName !== "cross_analytics");
     $("sheetView").classList.toggle("hidden", viewName !== "sheet");
-    // Avoid duplicating the URL input bar when on Welcome view
-    if ($("topUrlForm")) $("topUrlForm").classList.toggle("hidden", viewName === "welcome");
-    if ($("topbarWelcomeContext")) $("topbarWelcomeContext").classList.toggle("hidden", viewName !== "welcome");
-    if (window.innerWidth <= 900) {
+    if ($("topUrlPopover")) $("topUrlPopover").classList.add("hidden");
+    if (window.innerWidth <= 900 || viewName === "welcome") {
       $("sidebar").classList.add("collapsed");
     }
     syncSidebarBackdrop();
@@ -675,17 +730,18 @@
   }
 
   function buildTemplateCardHtml(tpl) {
-    const chips = tpl.sheets
+    const visibleSheets = tpl.sheets.slice(0, 3);
+    const extraCount = Math.max(0, tpl.sheets.length - visibleSheets.length);
+    const chips = visibleSheets
       .map((s) => `<span class="template-sheet-chip">${escapeHtml(s.name)}</span>`)
-      .join("");
+      .join("") + (extraCount > 0 ? `<span class="template-sheet-chip">+${extraCount}</span>` : "");
     const iconName = TEMPLATE_ICON_MAP[tpl.id] || "file";
     return `
       <div class="template-card">
-        <div style="display:flex;flex-direction:column;gap:8px;">
+        <div style="display:flex;flex-direction:column;gap:7px;">
           <div class="template-card-top">
-            <span class="template-icon-badge ${escapeHtml(tpl.color)}">${svgIcon(iconName, 20)}</span>
+            <span class="template-icon-badge ${escapeHtml(tpl.color)}">${svgIcon(iconName, 19)}</span>
             <div class="template-badges">
-              <span class="template-cat-pill">${escapeHtml(tpl.category)}</span>
               <span class="count-pill">${escapeHtml(t("templateSheetsBadge", { count: tpl.sheet_count }))}</span>
             </div>
           </div>
@@ -758,6 +814,10 @@
     if (window.CrossAnalyticsUI && window.CrossAnalyticsUI.reset) window.CrossAnalyticsUI.reset();
     if (window.SmartDashboardUI && window.SmartDashboardUI.resetAll) window.SmartDashboardUI.resetAll();
     loadRecentLinks();
+    if (wb && Array.isArray(wb.sheets) && wb.sheets.length === 1) {
+      openSheetPage(wb.sheets[0].name, "data");
+      return;
+    }
     renderOverview();
     switchView("overview");
   }
@@ -1069,11 +1129,28 @@
     switchSheetTab(defaultTab);
   }
 
+  const INSIGHTS_TABS = new Set(["dashboard", "charts", "pivot", "analytics"]);
+
   function switchSheetTab(tabName) {
     state.activeTab = tabName;
+    const isInsights = INSIGHTS_TABS.has(tabName);
+    if (isInsights) {
+      state.lastInsightsTab = tabName;
+    }
     document.querySelectorAll(".tab-btn").forEach((b) => {
       b.classList.toggle("active", b.dataset.tab === tabName);
     });
+    if ($("modeInsightsBtn")) {
+      $("modeInsightsBtn").classList.toggle("active", isInsights);
+    }
+    if ($("insightsSubBar")) {
+      $("insightsSubBar").classList.toggle("hidden", !isInsights);
+    }
+    if ($("inlineEditTipChip")) {
+      const dismissed = localStorage.getItem("ep_hide_edit_tip") === "1";
+      $("inlineEditTipChip").classList.toggle("hidden", dismissed || tabName !== "data");
+    }
+
     $("tabData").classList.toggle("hidden", tabName !== "data");
     if ($("tabDashboard")) $("tabDashboard").classList.toggle("hidden", tabName !== "dashboard");
     if ($("tabSmart")) $("tabSmart").classList.toggle("hidden", tabName !== "smart");
@@ -1523,6 +1600,8 @@
 
   function startInlineEdit(td, row) {
     if (td.classList.contains("editing")) return;
+    localStorage.setItem("ep_hide_edit_tip", "1");
+    if ($("inlineEditTipChip")) $("inlineEditTipChip").classList.add("hidden");
     const col = td.dataset.col;
     const oldVal = row.values[col] ?? "";
     const originalHtml = td.innerHTML;
@@ -4295,8 +4374,24 @@
 
     $("topUrlForm").addEventListener("submit", (e) => {
       e.preventDefault();
+      if ($("topUrlPopover")) $("topUrlPopover").classList.add("hidden");
       loadFromUrl($("topUrlInput").value);
     });
+
+    if ($("topUrlPopover")) {
+      $("topUrlPopover").addEventListener("click", (e) => e.stopPropagation());
+    }
+
+    if ($("toggleHeroUrlBtn") && $("heroUrlCollapse")) {
+      $("toggleHeroUrlBtn").addEventListener("click", () => {
+        const box = $("heroUrlCollapse");
+        const willShow = box.classList.contains("hidden");
+        box.classList.toggle("hidden", !willShow);
+        if (willShow && $("heroUrlInput")) {
+          setTimeout(() => $("heroUrlInput").focus(), 40);
+        }
+      });
+    }
 
     $("heroUrlForm").addEventListener("submit", (e) => {
       e.preventDefault();
@@ -4342,11 +4437,20 @@
     $("msAccountBtn").addEventListener("click", openMicrosoftAccountModal);
 
     $("navOverviewBtn").addEventListener("click", () => openView("overview"));
+    if ($("topbarBrandBtn")) {
+      $("topbarBrandBtn").addEventListener("click", () => openView("overview"));
+    }
+    if ($("bottomOverviewTab")) {
+      $("bottomOverviewTab").addEventListener("click", () => openView("overview"));
+    }
     if ($("navCrossAnalyticsBtn")) {
       $("navCrossAnalyticsBtn").addEventListener("click", () => openView("cross_analytics"));
     }
     if ($("overviewCrossAnalyticsBtn")) {
       $("overviewCrossAnalyticsBtn").addEventListener("click", () => openView("cross_analytics"));
+    }
+    if ($("bottomCrossAnalyticsTab")) {
+      $("bottomCrossAnalyticsTab").addEventListener("click", () => openView("cross_analytics"));
     }
 
     $("addSheetSidebarBtn").addEventListener("click", () => {
@@ -4357,6 +4461,9 @@
       openCreateSheetModal();
     });
     $("overviewAddSheetBtn").addEventListener("click", openCreateSheetModal);
+    if ($("bottomAddSheetBtn")) {
+      $("bottomAddSheetBtn").addEventListener("click", openCreateSheetModal);
+    }
 
     const downloadFull = () => {
       if (state.browserOnlyMode && window.BrowserWorkbookEngine) {
@@ -4367,6 +4474,7 @@
     };
     $("exportFullWbBtn").addEventListener("click", downloadFull);
     $("overviewExportBtn").addEventListener("click", downloadFull);
+    if ($("topbarExportWbBtn")) $("topbarExportWbBtn").addEventListener("click", downloadFull);
 
     $("pushGraphBtn").addEventListener("click", async () => {
       setLoading(true, state.lang === "ar" ? "جاري رفع التعديلات إلى OneDrive..." : "Syncing changes to OneDrive...");
@@ -4382,10 +4490,21 @@
       }
     });
 
-    // Sheet Sub-tabs
+    // Sheet Sub-tabs & Consolidated Insights Mode
     document.querySelectorAll(".tab-btn").forEach((btn) => {
       btn.addEventListener("click", () => switchSheetTab(btn.dataset.tab));
     });
+    if ($("modeInsightsBtn")) {
+      $("modeInsightsBtn").addEventListener("click", () => {
+        switchSheetTab(state.lastInsightsTab || "dashboard");
+      });
+    }
+    if ($("dismissEditTipBtn")) {
+      $("dismissEditTipBtn").addEventListener("click", () => {
+        localStorage.setItem("ep_hide_edit_tip", "1");
+        if ($("inlineEditTipChip")) $("inlineEditTipChip").classList.add("hidden");
+      });
+    }
 
     // Search debounce
     let searchTimer = null;
@@ -4426,7 +4545,15 @@
         if (window.ExcelPasteUI) window.ExcelPasteUI.open();
       });
     }
+    if ($("mobilePasteExcelBtn")) {
+      $("mobilePasteExcelBtn").addEventListener("click", () => {
+        if (window.ExcelPasteUI) window.ExcelPasteUI.open();
+      });
+    }
     $("addColumnBtn").addEventListener("click", openAddColumnModal);
+    if ($("mobileAddColBtn")) {
+      $("mobileAddColBtn").addEventListener("click", openAddColumnModal);
+    }
     if ($("openLookupShortcutBtn")) {
       $("openLookupShortcutBtn").addEventListener("click", () => switchSheetTab("smart"));
     }
@@ -4500,6 +4627,7 @@
     wireDropdown("exportMenuBtn", "exportDropdown");
     wireDropdown("sheetManageBtn", "sheetManageDropdown");
     wireDropdown("tableToolsMenuBtn", "tableToolsDropdown");
+    wireDropdown("toggleUrlPopoverBtn", "topUrlPopover");
     document.addEventListener("click", () => {
       document.querySelectorAll(".dropdown-menu").forEach((m) => m.classList.add("hidden"));
     });
@@ -4787,16 +4915,251 @@
     triggerSheetExport,
   };
 
+  // --- Fullscreen Excel Dialog Bridge (Two-Way Live Sync with Microsoft Excel) ---
+
+  function initExcelFullscreenBridge() {
+    state.browserOnlyMode = true;
+    if (window.innerWidth > 960) {
+      $("sidebar").classList.remove("collapsed");
+    }
+    ["msAccountBtn", "navHomeBtn", "overviewNewFileBtn", "topUrlForm"].forEach((id) => {
+      const el = $(id);
+      if (el) el.classList.add("hidden");
+    });
+    document.querySelectorAll(".upload-trigger").forEach((el) => el.classList.add("hidden"));
+
+    // Inject Live Excel status + Pull & Close controls into topbar
+    const topRight = document.querySelector(".topbar-right");
+    let statusBadge = null;
+    if (topRight) {
+      const wrap = document.createElement("div");
+      wrap.style.cssText = "display:inline-flex;align-items:center;gap:6px;";
+      wrap.innerHTML = `
+        <span id="excelDialogLiveBadge" class="meta-pill" style="background:rgba(16,185,129,0.16);color:#10b981;border:1px solid rgba(16,185,129,0.4);font-weight:700;padding:4px 10px;">
+          ${state.lang === "ar" ? "متصل بـ Excel مباشرة ✓" : "Live Excel Sync ✓"}
+        </span>
+        <button type="button" id="excelDialogPullBtn" class="btn btn-secondary btn-sm" title="${state.lang === "ar" ? "إعادة القراءة من ملف Excel المفتوح" : "Refresh from open Excel workbook"}">
+          ↻ ${state.lang === "ar" ? "تحديث من Excel" : "Sync Excel"}
+        </button>
+        <button type="button" id="excelDialogCloseBtn" class="btn btn-primary btn-sm">
+          ✓ ${state.lang === "ar" ? "تم والعودة لإكسل" : "Done"}
+        </button>
+      `;
+      topRight.insertBefore(wrap, topRight.firstChild);
+      statusBadge = $("excelDialogLiveBadge");
+    }
+
+    let channel = null;
+    try {
+      if (typeof BroadcastChannel !== "undefined") {
+        channel = new BroadcastChannel("sheetstudio_excel_bridge");
+      }
+    } catch {
+      channel = null;
+    }
+
+    function sendToExcelParent(obj) {
+      const raw = JSON.stringify(obj);
+      if (channel) {
+        try { channel.postMessage(obj); } catch { /* ignore */ }
+      }
+      if (window.opener && !window.opener.closed) {
+        try { window.opener.postMessage(obj, window.location.origin); } catch { /* ignore */ }
+      }
+      if (typeof Office !== "undefined" && Office.context && Office.context.ui && typeof Office.context.ui.messageParent === "function") {
+        const CHUNK_LEN = 160000;
+        if (raw.length <= CHUNK_LEN) {
+          try { Office.context.ui.messageParent(raw); } catch { /* ignore */ }
+        } else {
+          const id = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+          const total = Math.ceil(raw.length / CHUNK_LEN);
+          for (let i = 0; i < total; i++) {
+            try {
+              Office.context.ui.messageParent(
+                JSON.stringify({ __ssChunkId: id, idx: i, total, part: raw.slice(i * CHUNK_LEN, (i + 1) * CHUNK_LEN) })
+              );
+            } catch {
+              break;
+            }
+          }
+        }
+      }
+    }
+
+    let applyingInbound = false;
+    let receivedInitial = false;
+    const chunks = new Map();
+
+    function onParentMessage(rawOrObj) {
+      let msg = rawOrObj;
+      if (typeof rawOrObj === "string") {
+        try { msg = JSON.parse(rawOrObj); } catch { return; }
+      }
+      if (!msg || typeof msg !== "object") return;
+
+      if (msg.__ssChunkId) {
+        let entry = chunks.get(msg.__ssChunkId);
+        if (!entry) {
+          entry = { total: msg.total, parts: new Array(msg.total), count: 0 };
+          chunks.set(msg.__ssChunkId, entry);
+        }
+        if (entry.parts[msg.idx] === undefined) {
+          entry.parts[msg.idx] = msg.part;
+          entry.count += 1;
+        }
+        if (entry.count === entry.total) {
+          chunks.delete(msg.__ssChunkId);
+          onParentMessage(entry.parts.join(""));
+        }
+        return;
+      }
+
+      if (msg.type === "SS_WORKBOOK_SNAPSHOT" && msg.payload && window.BrowserWorkbookEngine) {
+        applyingInbound = true;
+        try {
+          const snap = msg.payload;
+          const wb = window.BrowserWorkbookEngine.importWorkbookSnapshot(snap);
+          state.workbook = wb;
+          renderSidebar();
+          renderOverview();
+
+          if (!receivedInitial && snap.initialView === "cross_analytics") {
+            openView("cross_analytics");
+          } else {
+            const targetSheet =
+              (snap.activeSheetName && wb.sheets.some((s) => s.name === snap.activeSheetName) && snap.activeSheetName) ||
+              (state.activeSheet && wb.sheets.some((s) => s.name === state.activeSheet) && state.activeSheet) ||
+              (wb.sheets[0] && wb.sheets[0].name);
+            if (targetSheet) {
+              openSheetPage(targetSheet);
+              if (!receivedInitial && snap.initialView === "dashboard") {
+                switchSheetTab("dashboard");
+              }
+            } else {
+              switchView("overview");
+            }
+          }
+          receivedInitial = true;
+          setLoading(false);
+          if (statusBadge) {
+            statusBadge.textContent = state.lang === "ar" ? "متصل بـ Excel مباشرة ✓" : "Live Excel Sync ✓";
+          }
+        } finally {
+          applyingInbound = false;
+        }
+      } else if (msg.type === "SS_SYNC_ACK") {
+        if (statusBadge) {
+          statusBadge.textContent = msg.ok
+            ? state.lang === "ar" ? "تم الحفظ في Excel ✓" : "Saved to Excel ✓"
+            : state.lang === "ar" ? "خطأ في مزامنة Excel" : "Excel Sync Error";
+        }
+      }
+    }
+
+    if (channel) {
+      channel.onmessage = (ev) => { if (ev && ev.data) onParentMessage(ev.data); };
+    }
+    window.addEventListener("message", (ev) => {
+      if (ev.origin && ev.origin !== window.location.origin) return;
+      if (ev.data && typeof ev.data === "object" && String(ev.data.type || "").startsWith("SS_")) {
+        onParentMessage(ev.data);
+      }
+    });
+
+    let pushTimer = null;
+    if (window.BrowserWorkbookEngine && typeof window.BrowserWorkbookEngine.onMutation === "function") {
+      window.BrowserWorkbookEngine.onMutation(() => {
+        if (applyingInbound) return;
+        if (statusBadge) {
+          statusBadge.textContent = state.lang === "ar" ? "جاري الحفظ في Excel..." : "Saving to Excel...";
+        }
+        clearTimeout(pushTimer);
+        pushTimer = setTimeout(() => {
+          sendToExcelParent({
+            type: "SS_APPLY_SNAPSHOT",
+            activeSheetName: state.activeSheet,
+            payload: window.BrowserWorkbookEngine.exportWorkbookSnapshot(),
+          });
+        }, 140);
+      });
+    }
+
+    $("excelDialogPullBtn")?.addEventListener("click", () => {
+      setLoading(true, state.lang === "ar" ? "جاري تحديث الشيتات من Excel..." : "Syncing sheets from Excel...");
+      sendToExcelParent({ type: "SS_PULL_FROM_EXCEL" });
+    });
+    $("excelDialogCloseBtn")?.addEventListener("click", () => {
+      if (pushTimer) {
+        clearTimeout(pushTimer);
+        sendToExcelParent({
+          type: "SS_APPLY_SNAPSHOT",
+          activeSheetName: state.activeSheet,
+          payload: window.BrowserWorkbookEngine.exportWorkbookSnapshot(),
+        });
+      }
+      sendToExcelParent({ type: "SS_CLOSE_DIALOG" });
+      try { window.close(); } catch { /* ignore */ }
+    });
+
+    setLoading(true, state.lang === "ar" ? "جاري استلام شيتات ملف Excel المفتوح..." : "Connecting to open Excel workbook...");
+
+    function finishOfficeHandshake() {
+      try {
+        if (
+          typeof Office !== "undefined" &&
+          Office.context &&
+          Office.context.ui &&
+          typeof Office.context.ui.addHandlerAsync === "function" &&
+          Office.EventType &&
+          Office.EventType.DialogParentMessageReceived
+        ) {
+          Office.context.ui.addHandlerAsync(Office.EventType.DialogParentMessageReceived, (arg) => {
+            if (arg && arg.message) onParentMessage(arg.message);
+          });
+        }
+      } catch {
+        // fallback to BroadcastChannel
+      }
+      sendToExcelParent({ type: "SS_DIALOG_READY" });
+      setTimeout(() => {
+        if (!receivedInitial) sendToExcelParent({ type: "SS_DIALOG_READY" });
+      }, 900);
+      setTimeout(() => {
+        if (!receivedInitial) setLoading(false);
+      }, 4500);
+    }
+
+    if (typeof Office !== "undefined" && Office.onReady) {
+      Office.onReady(() => finishOfficeHandshake());
+    } else {
+      const s = document.createElement("script");
+      s.src = "https://appsforoffice.microsoft.com/lib/1/hosted/office.js";
+      s.onload = () => {
+        if (typeof Office !== "undefined" && Office.onReady) Office.onReady(() => finishOfficeHandshake());
+        else finishOfficeHandshake();
+      };
+      s.onerror = () => finishOfficeHandshake();
+      document.head.appendChild(s);
+    }
+  }
+
   // --- Bootstrap ---
 
   async function init() {
-    if (window.innerWidth <= 900) {
-      $("sidebar").classList.add("collapsed");
+    $("sidebar").classList.add("collapsed");
+    if ($("inlineEditTipChip") && localStorage.getItem("ep_hide_edit_tip") === "1") {
+      $("inlineEditTipChip").classList.add("hidden");
     }
     syncSidebarBackdrop();
     applyTheme();
     applyLanguage();
     bindEvents();
+
+    if (IS_EXCEL_DIALOG) {
+      initExcelFullscreenBridge();
+      return;
+    }
+
     await probeBackend();
     await refreshGraphStatus();
     await loadRecentLinks();

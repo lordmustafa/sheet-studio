@@ -57,8 +57,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./css/styles.css" />
-  <link rel="stylesheet" href="./css/dashboards.css" />
+  <link rel="stylesheet" href="./css/styles.css?v=1.2.0" />
+  <link rel="stylesheet" href="./css/dashboards.css?v=1.2.0" />
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -187,30 +187,57 @@
             <span class="topbar-context-pill" data-i18n="appSubtitle">استوديو شيتات إكسل</span>
           </div>
 
-          <form id="topUrlForm" class="url-bar-form hidden">
-            <div class="url-input-wrap">
-              <span class="url-icon">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+          <div id="topbarWorkbookContext" class="topbar-wb-context hidden">
+            <button id="topbarBrandBtn" type="button" class="topbar-wb-file-btn" title="نظرة عامة على الملف" data-i18n-title="navOverview">
+              <span class="topbar-wb-logo" aria-hidden="true">
+                <svg viewBox="0 0 28 28" fill="none" xmlns="http://www.w3.org/2000/svg">
+                  <rect width="28" height="28" rx="8" fill="#10B981" />
+                  <path d="M8 9.5h12M8 14h12M8 18.5h8" stroke="#fff" stroke-width="2" stroke-linecap="round" />
+                </svg>
               </span>
-              <input
-                id="topUrlInput"
-                type="url"
-                class="url-input"
-                dir="ltr"
-                placeholder="https://1drv.ms/x/... أو رابط SharePoint / Excel Online"
-                data-i18n-placeholder="urlPlaceholder"
-              />
-            </div>
-            <button id="topLoadUrlBtn" type="submit" class="btn btn-secondary btn-sm">
-              <span data-i18n="loadBtn">قراءة الرابط</span>
+              <span id="topbarWbName" class="topbar-wb-name">workbook.xlsx</span>
+              <span id="topbarDirtyDot" class="dirty-dot hidden" title="تعديلات غير مصدّرة"></span>
             </button>
-            <button id="refreshWbBtn" type="button" class="icon-btn hidden" title="إعادة تحميل من الرابط" data-i18n-title="refreshLink">
+
+            <div class="dropdown url-popover-wrap">
+              <button id="toggleUrlPopoverBtn" type="button" class="btn btn-ghost btn-xs" title="استيراد من رابط سحابي" data-i18n-title="cloudLinkBtn">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+                <span class="hide-sm" data-i18n="cloudLinkShort">رابط سحابي</span>
+              </button>
+              <div id="topUrlPopover" class="dropdown-menu url-popover-menu hidden">
+                <form id="topUrlForm" class="url-bar-form">
+                  <div class="url-input-wrap">
+                    <span class="url-icon">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+                    </span>
+                    <input
+                      id="topUrlInput"
+                      type="url"
+                      class="url-input"
+                      dir="ltr"
+                      placeholder="https://1drv.ms/x/... أو Google Sheets / SharePoint"
+                      data-i18n-placeholder="urlPlaceholder"
+                    />
+                  </div>
+                  <button id="topLoadUrlBtn" type="submit" class="btn btn-primary btn-sm">
+                    <span data-i18n="loadBtn">قراءة الرابط</span>
+                  </button>
+                </form>
+              </div>
+            </div>
+
+            <button id="refreshWbBtn" type="button" class="icon-btn-sm hidden" title="إعادة تحميل من الرابط" data-i18n-title="refreshLink">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
             </button>
-          </form>
+          </div>
         </div>
 
         <div class="topbar-right">
+          <button id="topbarExportWbBtn" type="button" class="btn btn-primary btn-sm hidden" title="تصدير الملف بالكامل — XLSX" data-i18n-title="exportFullWorkbook">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            <span class="hide-xs" data-i18n="exportWbShort">تصدير XLSX</span>
+          </button>
+
           <label class="btn btn-secondary btn-sm upload-trigger" title="رفع ملف إكسل" data-i18n-title="uploadBtn">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
             <span class="hide-sm" data-i18n="uploadBtn">رفع ملف</span>
@@ -254,44 +281,35 @@
             </div>
 
             <div class="hero-start-grid">
-              <!-- Local Upload / Drop Card -->
+              <!-- Primary Action 1: Local Upload / Drag & Drop -->
               <label class="start-option-card upload-card upload-trigger">
                 <div class="start-option-icon emerald">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
                 </div>
                 <div class="start-option-body">
-                  <div class="start-option-title" data-i18n="uploadLocalBtn">أو اختر ملف إكسل من جهازك</div>
-                  <div class="start-option-sub" data-i18n="pillDirect">ملفات .xlsx / .xls / .csv</div>
+                  <div class="start-option-title" data-i18n="uploadLocalBtn">اختر ملف إكسل أو اسحبه هنا</div>
+                  <div class="start-option-sub" data-i18n="pillDirect">ملفات .xlsx / .xls / .csv • يعالج فوراً داخل متصفحك</div>
                 </div>
+                <span class="btn btn-primary btn-sm upload-cta-pill" data-i18n="browseFilesBtn">اختر ملفاً</span>
                 <input id="heroFileInput" type="file" accept=".xlsx,.xlsm,.xls,.csv" hidden />
               </label>
 
-              <!-- Cloud URL Card -->
-              <div class="start-option-card link-card">
-                <form id="heroUrlForm" class="hero-url-form">
-                  <input
-                    id="heroUrlInput"
-                    type="url"
-                    class="hero-url-input"
-                    dir="ltr"
-                    placeholder="https://1drv.ms/x/s!... أو https://company.sharepoint.com/:x:/..."
-                    data-i18n-placeholder="heroUrlPlaceholder"
-                  />
-                  <button type="submit" class="btn btn-primary" id="heroLoadBtn">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
-                    <span data-i18n="heroLoadCta">قراءة كل الشيتات</span>
-                  </button>
-                </form>
-                <div class="link-providers-caption">
-                  OneDrive · SharePoint · Google Sheets · .xlsx
+              <!-- Primary Action 2: Instant Live Demo -->
+              <button id="loadDemoBtn" type="button" class="start-option-card demo-start-card">
+                <div class="start-option-icon blue">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
                 </div>
-              </div>
+                <div class="start-option-body">
+                  <div class="start-option-title" data-i18n="tryDemoShortTitle">جرّب بمثال حي جاهز</div>
+                  <div class="start-option-sub" data-i18n="tryDemoShortSub">منظومة أعمال متكاملة (7 شيتات • +260 سجل)</div>
+                </div>
+              </button>
             </div>
 
             <div class="hero-quick-bar">
-              <button id="loadDemoBtn" class="quick-pill-btn">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
-                <span data-i18n="tryDemoBtn">تجربة منظومة أعمال متكاملة (7 شيتات • +260 سجل)</span>
+              <button id="toggleHeroUrlBtn" type="button" class="quick-pill-btn">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+                <span data-i18n="cloudLinkBtn">استيراد من رابط سحابي (OneDrive / Google Sheets)</span>
               </button>
               <button id="heroTemplatesBtn" type="button" class="quick-pill-btn">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="3" y1="10" x2="21" y2="10"/><line x1="9" y1="20" x2="9" y2="10"/></svg>
@@ -301,6 +319,27 @@
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18M14 9l3 3-3 3"/></svg>
                 <span id="heroAddinLabel">تشغيل داخل برنامج Excel نفسه</span>
               </button>
+            </div>
+
+            <!-- Progressive Disclosure: Cloud URL Form -->
+            <div id="heroUrlCollapse" class="hero-url-collapse hidden">
+              <form id="heroUrlForm" class="hero-url-form">
+                <input
+                  id="heroUrlInput"
+                  type="url"
+                  class="hero-url-input"
+                  dir="ltr"
+                  placeholder="https://1drv.ms/x/... | https://docs.google.com/spreadsheets/..."
+                  data-i18n-placeholder="heroUrlPlaceholder"
+                />
+                <button type="submit" class="btn btn-primary" id="heroLoadBtn">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+                  <span data-i18n="heroLoadCta">قراءة كل الشيتات</span>
+                </button>
+              </form>
+              <div class="link-providers-caption">
+                OneDrive · SharePoint · Google Sheets · Direct .xlsx URL
+              </div>
             </div>
 
             <div id="recentLinksBox" class="recent-links hidden">
@@ -398,20 +437,59 @@
         <section id="crossAnalyticsView" class="view-section hidden"></section>
 
         <!-- Dedicated Sheet Page View -->
-        <section id="sheetView" class="view-section hidden">
-          <div class="page-header sheet-page-header">
+        <section id="sheetView" class="view-section sheet-view-section hidden">
+          <!-- Single Compact Sheet Bar: Title + 3 Clear Modes + History/Export -->
+          <div class="sheet-compact-bar">
             <div class="sheet-title-wrap">
               <div class="sheet-badge-icon" id="activeSheetIcon">S</div>
-              <div>
-                <div class="sheet-title-row">
-                  <h2 id="sheetPageTitle" class="page-title">—</h2>
-                  <span id="sheetStatsBadge" class="meta-pill">0 × 0</span>
+              <div class="sheet-title-row">
+                <h2 id="sheetPageTitle" class="page-title">—</h2>
+                <span id="sheetStatsBadge" class="meta-pill">0 × 0</span>
+                <div class="dropdown">
+                  <button id="sheetManageBtn" class="icon-btn-sm" title="إدارة الشيت" data-i18n-title="manageSheetTooltip" aria-label="Sheet options">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="1"/><circle cx="12" cy="5" r="1"/><circle cx="12" cy="19" r="1"/></svg>
+                  </button>
+                  <div id="sheetManageDropdown" class="dropdown-menu hidden">
+                    <button class="dropdown-item" id="renameSheetAction">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
+                      <span data-i18n="renameSheet">إعادة تسمية الشيت</span>
+                    </button>
+                    <button class="dropdown-item" id="duplicateSheetAction">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                      <span data-i18n="duplicateSheet">نسخ الشيت</span>
+                    </button>
+                    <div class="dropdown-sep"></div>
+                    <button class="dropdown-item danger" id="deleteSheetAction">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/></svg>
+                      <span data-i18n="deleteSheet">حذف الشيت</span>
+                    </button>
+                  </div>
                 </div>
-                <p class="page-subtitle" data-i18n="sheetDoubleClickHint">تلميح: اضغط مرتين على أي خلية للتعديل السريع المباشر</p>
               </div>
             </div>
 
+            <!-- 3 Simplified Modes (replaces 6 crowded tabs) -->
+            <div class="mode-pills-bar" role="tablist">
+              <button class="tab-btn mode-pill active" data-tab="data" type="button">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="9" y1="21" x2="9" y2="9"/></svg>
+                <span data-i18n="modeTable">الجدول</span>
+              </button>
+              <button id="modeInsightsBtn" class="mode-pill" type="button">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+                <span data-i18n="modeInsights">التحليل والرسوم</span>
+              </button>
+              <button class="tab-btn mode-pill" data-tab="smart" type="button">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+                <span data-i18n="modeSmartTools">الأدوات الذكية</span>
+              </button>
+            </div>
+
             <div class="page-header-actions">
+              <div id="inlineEditTipChip" class="edit-tip-chip">
+                <span data-i18n="sheetDoubleClickShort">نقر مزدوج لتعديل أي خلية</span>
+                <button id="dismissEditTipBtn" type="button" aria-label="Dismiss tip">×</button>
+              </div>
+
               <div class="icon-group">
                 <button id="undoBtn" class="icon-btn" title="تراجع" data-i18n-title="undoTooltip" aria-label="Undo" disabled>
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><polyline points="9 14 4 9 9 4"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>
@@ -424,7 +502,7 @@
               <div class="dropdown">
                 <button id="exportMenuBtn" class="btn btn-secondary btn-sm">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-                  <span data-i18n="exportSheet">تصدير الشيت</span>
+                  <span class="hide-xs" data-i18n="exportSheet">تصدير الشيت</span>
                 </button>
                 <div id="exportDropdown" class="dropdown-menu hidden">
                   <button class="dropdown-item" data-export="xlsx">
@@ -446,55 +524,26 @@
                   </button>
                 </div>
               </div>
-
-              <div class="dropdown">
-                <button id="sheetManageBtn" class="icon-btn" title="إدارة الشيت" data-i18n-title="manageSheetTooltip" aria-label="Sheet options">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="1"/><circle cx="12" cy="5" r="1"/><circle cx="12" cy="19" r="1"/></svg>
-                </button>
-                <div id="sheetManageDropdown" class="dropdown-menu hidden">
-                  <button class="dropdown-item" id="renameSheetAction">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
-                    <span data-i18n="renameSheet">إعادة تسمية الشيت</span>
-                  </button>
-                  <button class="dropdown-item" id="duplicateSheetAction">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-                    <span data-i18n="duplicateSheet">نسخ الشيت</span>
-                  </button>
-                  <div class="dropdown-sep"></div>
-                  <button class="dropdown-item danger" id="deleteSheetAction">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/></svg>
-                    <span data-i18n="deleteSheet">حذف الشيت</span>
-                  </button>
-                </div>
-              </div>
             </div>
           </div>
 
-          <!-- Sheet Sub-Navigation Tabs -->
-          <div class="tabs-bar">
-            <button class="tab-btn active" data-tab="data">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="9" y1="21" x2="9" y2="9"/></svg>
-              <span data-i18n="tabData">البيانات والعمليات</span>
-            </button>
-            <button class="tab-btn" data-tab="dashboard">
+          <!-- Contextual Sub-Bar shown ONLY inside Insights & Charts mode -->
+          <div id="insightsSubBar" class="insights-subbar hidden">
+            <button class="tab-btn sub-tab-btn" data-tab="dashboard" type="button">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="3" width="8" height="5" rx="1.5"/><rect x="13" y="10" width="8" height="11" rx="1.5"/><rect x="3" y="13" width="8" height="8" rx="1.5"/></svg>
               <span data-i18n="tabDashboard">الداشبورد الذكي</span>
             </button>
-            <button class="tab-btn" data-tab="smart">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
-              <span data-i18n="tabSmart">الربط والأدوات الذكية</span>
+            <button class="tab-btn sub-tab-btn" data-tab="charts" type="button">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+              <span data-i18n="tabCharts">الرسوم البيانية</span>
             </button>
-            <button class="tab-btn" data-tab="analytics">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21.21 15.89A10 10 0 1 1 8 2.83"/><path d="M22 12A10 10 0 0 0 12 2v10z"/></svg>
-              <span data-i18n="tabAnalytics">الإحصائيات والتحليل</span>
-            </button>
-            <button class="tab-btn" data-tab="pivot">
+            <button class="tab-btn sub-tab-btn" data-tab="pivot" type="button">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="9"/><rect x="14" y="3" width="7" height="5"/><rect x="14" y="12" width="7" height="9"/><rect x="3" y="16" width="7" height="5"/></svg>
               <span data-i18n="tabPivot">التجميع والجدول المحوري</span>
             </button>
-            <button class="tab-btn" data-tab="charts">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
-              <span data-i18n="tabCharts">الرسوم البيانية</span>
+            <button class="tab-btn sub-tab-btn" data-tab="analytics" type="button">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21.21 15.89A10 10 0 1 1 8 2.83"/><path d="M22 12A10 10 0 0 0 12 2v10z"/></svg>
+              <span data-i18n="tabAnalytics">الإحصائيات والتحليل</span>
             </button>
           </div>
 
@@ -512,26 +561,35 @@
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M12 5v14M5 12h14"/></svg>
                     <span data-i18n="addRow">إضافة سجل</span>
                   </button>
-                  <button id="pasteExcelBtn" class="btn btn-secondary btn-sm" type="button">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1" ry="1"/><line x1="8" y1="12" x2="16" y2="12"/><line x1="8" y1="16" x2="13" y2="16"/></svg>
-                    <span data-i18n="pasteFromExcel">لصق من Excel</span>
-                  </button>
                   <button id="openFilterBtn" class="btn btn-secondary btn-sm">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>
                     <span data-i18n="filterBtn">تصفية</span>
                     <span id="filterCountBadge" class="mini-badge hidden">0</span>
                   </button>
-                  <button id="addColumnBtn" class="btn btn-secondary btn-sm">
+                  <button id="pasteExcelBtn" class="btn btn-secondary btn-sm hide-md" type="button">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1" ry="1"/><line x1="8" y1="12" x2="16" y2="12"/><line x1="8" y1="16" x2="13" y2="16"/></svg>
+                    <span data-i18n="pasteFromExcel">لصق من Excel</span>
+                  </button>
+                  <button id="addColumnBtn" class="btn btn-secondary btn-sm hide-md">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="12" y1="3" x2="12" y2="21"/><line x1="15" y1="12" x2="19" y2="12"/><line x1="17" y1="10" x2="17" y2="14"/></svg>
                     <span data-i18n="addColumn">عمود / معادلة</span>
                   </button>
                   <div class="dropdown">
                     <button id="tableToolsMenuBtn" class="btn btn-ghost btn-sm" type="button">
                       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-                      <span data-i18n="moreToolsBtn">أدوات الجدول</span>
+                      <span data-i18n="moreToolsBtn">أدوات</span>
                       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:13px;height:13px;"><polyline points="6 9 12 15 18 9"/></svg>
                     </button>
-                    <div id="tableToolsDropdown" class="dropdown-menu hidden" style="min-width:200px;">
+                    <div id="tableToolsDropdown" class="dropdown-menu hidden" style="min-width:210px;">
+                      <button id="mobilePasteExcelBtn" class="dropdown-item show-md-only" type="button">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1" ry="1"/></svg>
+                        <span data-i18n="pasteFromExcel">لصق من Excel</span>
+                      </button>
+                      <button id="mobileAddColBtn" class="dropdown-item show-md-only" type="button">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="12" y1="3" x2="12" y2="21"/><line x1="15" y1="12" x2="19" y2="12"/></svg>
+                        <span data-i18n="addColumn">عمود / معادلة</span>
+                      </button>
+                      <div class="dropdown-sep show-md-only"></div>
                       <button id="openToolsBtn" class="dropdown-item" type="button">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>
                         <span data-i18n="cleaningTools">أدوات التنظيف</span>
@@ -741,6 +799,29 @@
           <div id="tabSmart" class="tab-panel hidden"></div>
         </section>
       </main>
+
+      <!-- Always-Visible Excel-Style Bottom Sheet Switcher Bar -->
+      <nav id="workbookSheetsBar" class="wb-sheets-bar hidden" aria-label="Workbook Sheets">
+        <button id="bottomOverviewTab" type="button" class="wb-sheet-tab wb-overview-tab" title="نظرة عامة على الملف" data-i18n-title="navOverview">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+          <span data-i18n="overviewShort">الملخص</span>
+        </button>
+
+        <div class="wb-sheets-sep"></div>
+
+        <div id="bottomSheetTabsList" class="wb-sheet-tabs-scroll"></div>
+
+        <button id="bottomAddSheetBtn" type="button" class="wb-add-sheet-btn" title="إضافة شيت جديد" data-i18n-title="addSheet" aria-label="Add sheet">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 5v14M5 12h14"/></svg>
+        </button>
+
+        <div class="wb-sheets-sep"></div>
+
+        <button id="bottomCrossAnalyticsTab" type="button" class="wb-sheet-tab wb-cross-tab" title="إحصائيات بين الشيتات" data-i18n-title="navCrossAnalytics">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
+          <span class="hide-sm" data-i18n="crossShort">علاقات الشيتات</span>
+        </button>
+      </nav>
     </div>
   </div>
 
@@ -776,18 +857,18 @@
   <!-- Toast Notifications Container -->
   <div id="toastContainer" class="toast-container"></div>
 
-  <script src="./js/i18n.js"></script>
-  <script src="./js/format_utils.js"></script>
-  <script src="./js/charts.js"></script>
-  <script src="./js/demo_data.js"></script>
-  <script src="./js/templates_data.js"></script>
-  <script src="./js/browser_analytics.js"></script>
-  <script src="./js/browser_engine.js"></script>
-  <script src="./js/column_format_ui.js"></script>
-  <script src="./js/cross_analytics_ui.js"></script>
-  <script src="./js/smart_dashboard_ui.js"></script>
-  <script src="./js/custom_select.js"></script>
-  <script src="./js/excel_paste_ui.js"></script>
-  <script src="./js/app.js"></script>
+  <script src="./js/i18n.js?v=1.2.0"></script>
+  <script src="./js/format_utils.js?v=1.2.0"></script>
+  <script src="./js/charts.js?v=1.2.0"></script>
+  <script src="./js/demo_data.js?v=1.2.0"></script>
+  <script src="./js/templates_data.js?v=1.2.0"></script>
+  <script src="./js/browser_analytics.js?v=1.2.0"></script>
+  <script src="./js/browser_engine.js?v=1.2.0"></script>
+  <script src="./js/column_format_ui.js?v=1.2.0"></script>
+  <script src="./js/cross_analytics_ui.js?v=1.2.0"></script>
+  <script src="./js/smart_dashboard_ui.js?v=1.2.0"></script>
+  <script src="./js/custom_select.js?v=1.2.0"></script>
+  <script src="./js/excel_paste_ui.js?v=1.2.0"></script>
+  <script src="./js/app.js?v=1.2.0"></script>
 </body>
 </html>

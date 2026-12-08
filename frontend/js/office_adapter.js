@@ -11,16 +11,20 @@
 
   const ADDIN_DICT = {
     ar: {
+      fullscreenBtn: "ملء الشاشة",
+      fullscreenTip: "فتح الاستوديو الكامل بحجم الشاشة مع مزامنة حية لإكسل",
       syncTip: "مزامنة مع ملف Excel المفتوح",
       langTip: "Switch to English",
       themeTip: "تبديل المظهر",
       previewBanner: "وضع المعاينة خارج Excel — حمّل ملف الإضافة وشغّله داخل إكسل بـ 3 نقرات!",
       downloadAddinBtn: "تحميل الإضافة",
       tabData: "العمليات",
+      tabDashboard: "الداشبورد",
       tabAnalytics: "الإحصائيات",
       tabPivot: "التجميع",
       tabCharts: "الرسوم",
       allSheets: "كل شيتات الملف المفتوح",
+      crossAnalyticsBtn: "إحصائيات مترابطة",
       templatesBtn: "قوالب جاهزة",
       newSheetBtn: "شيت جديد",
       rowsComparison: "مقارنة السجلات بين الشيتات",
@@ -32,9 +36,12 @@
       pasteBtn: "لصق Excel",
       lookupBtn: "ربط Lookup",
       addColBtn: "عمود / معادلة",
+      formatColBtn: "تنسيق الأعمدة",
       filterBtn: "تصفية",
       cleanBtn: "تنظيف",
       delSelBtn: "حذف المحدد",
+      insertDashBtn: "إدراج الداشبورد كشيت جديد في Excel",
+      openFullStudioBtn: "فتح بملء الشاشة ⛶",
       insertSummaryBtn: "إدراج تقرير الإحصائيات كشيت جديد في Excel",
       thCol: "العمود",
       thType: "النوع",
@@ -58,27 +65,38 @@
       optBar: "أعمدة عمودية (Bar)",
       optHBar: "أعمدة أفقية (H-Bar)",
       optLine: "خطي (Line)",
-      optDonut: "حلقي", optArea: "مساحي", optPie: "دائري",
-      optHistogram: "مدرج تكراري", optFunnel: "قمعي", optRadar: "راداري",
+      optDonut: "حلقي (Donut)", optArea: "مساحي (Area)", optPie: "دائري (Pie)",
+      optScatter: "تبعثر (Scatter)", optStackedBar: "أعمدة مكدّسة (Stacked)", optGroupedBar: "أعمدة مجمّعة (Grouped)",
+      optHistogram: "مدرج تكراري (Histogram)", optFunnel: "قمعي (Funnel)", optRadar: "راداري (Radar)",
       lblXAxis: "المحور X",
+      lblSeries: "السلسلة (Series)",
       lblYAxis: "المحور Y",
       insertChartBtn: "إدراج الرسم داخل Excel",
       downloadPngBtn: "تحميل PNG",
       type_text: "نص",
       type_number: "رقم",
+      type_integer: "عدد صحيح",
+      type_currency: "عملة",
+      type_percentage: "نسبة مئوية",
       type_date: "تاريخ",
+      type_datetime: "تاريخ ووقت",
+      type_boolean: "منطقي",
     },
     en: {
+      fullscreenBtn: "Fullscreen",
+      fullscreenTip: "Open Fullscreen Studio synced live with Excel",
       syncTip: "Sync with open Excel workbook",
       langTip: "التبديل للعربية",
       themeTip: "Toggle Dark / Light Theme",
       previewBanner: "Preview Mode outside Excel — download the Add-in manifest to run inside Excel in 3 clicks!",
       downloadAddinBtn: "Download Add-in",
       tabData: "Operations",
+      tabDashboard: "Dashboard",
       tabAnalytics: "Analytics",
       tabPivot: "Pivot",
       tabCharts: "Charts",
       allSheets: "All Open Workbook Sheets",
+      crossAnalyticsBtn: "Cross-Sheet",
       templatesBtn: "Templates",
       newSheetBtn: "New Sheet",
       rowsComparison: "Rows Comparison Across Sheets",
@@ -90,9 +108,12 @@
       pasteBtn: "Paste Excel",
       lookupBtn: "Lookup",
       addColBtn: "Col / Formula",
+      formatColBtn: "Format Cols",
       filterBtn: "Filter",
       cleanBtn: "Clean",
       delSelBtn: "Delete Selected",
+      insertDashBtn: "Insert Dashboard as New Excel Sheet",
+      openFullStudioBtn: "Fullscreen ⛶",
       insertSummaryBtn: "Insert Analytics Summary as New Excel Sheet",
       thCol: "Column",
       thType: "Type",
@@ -117,28 +138,37 @@
       optHBar: "Horizontal Bar",
       optLine: "Line",
       optDonut: "Donut", optArea: "Area", optPie: "Pie",
+      optScatter: "Scatter", optStackedBar: "Stacked Bar", optGroupedBar: "Grouped Bar",
       optHistogram: "Histogram", optFunnel: "Funnel", optRadar: "Radar",
       lblXAxis: "X-Axis",
+      lblSeries: "Series",
       lblYAxis: "Y-Axis",
       insertChartBtn: "Insert Chart in Excel",
       downloadPngBtn: "Save PNG",
       type_text: "text",
       type_number: "number",
+      type_integer: "integer",
+      type_currency: "currency",
+      type_percentage: "percentage",
       type_date: "date",
+      type_datetime: "datetime",
+      type_boolean: "boolean",
     },
   };
 
   const state = {
     isExcelHost: false,
+    isPreviewData: false,
     lang: localStorage.getItem("ep_lang") || "ar",
     theme: localStorage.getItem("ep_theme") || "dark",
-    sheets: [], // [{ name, columns, columnTypes, numericColumns, recommendedGroup, recommendedValue, headerRowIdx, startColIdx, rows: [{ _id, _excelRow, values }] }]
+    sheets: [], // [{ name, columns, columnTypes, columnFormats, numericColumns, recommendedGroup, recommendedValue, headerRowIdx, startColIdx, rows: [{ _id, _excelRow, values }] }]
     activeView: "overview", // overview | sheet
     activeSheetName: null,
-    activeTab: "data", // data | analytics | pivot | charts
-    sheetUi: {}, // per-sheet { search, filters, sortBy, sortDir, page, pageSize, selectedIds }
+    activeTab: "data", // data | dashboard | analytics | pivot | charts
+    sheetUi: {}, // per-sheet { search, filters, sortBy, sortDir, page, pageSize, selectedIds, dashSlicers }
     lastPivot: null,
     activeChartInst: null,
+    activeDialog: null,
   };
 
   const $ = (id) => document.getElementById(id);
@@ -329,6 +359,17 @@
     }));
   }
 
+  function isDefinitelyInsideExcelUrl() {
+    const href = String((typeof window !== "undefined" && window.location && window.location.href) || "");
+    if (/[?&#]_host_Info=/i.test(href) || /[?&#]et=/i.test(href)) return true;
+    try {
+      if (typeof Office !== "undefined" && Office.context && Office.context.host) return true;
+    } catch {
+      // ignore
+    }
+    return false;
+  }
+
   let syncVersion = 0;
   async function syncFromExcel(keepCurrentSheet = true) {
     const version = ++syncVersion;
@@ -339,21 +380,46 @@
         return;
       }
 
+      if (state.isPreviewData) {
+        state.sheets = [];
+        state.sheetUi = {};
+        state.isPreviewData = false;
+      }
+
+      const prevFormatsBySheet = new Map(state.sheets.map((s) => [s.name, s.columnFormats || {}]));
       const parsedSheets = [];
       let excelActiveName = null;
 
       await Excel.run(async (context) => {
         const sheets = context.workbook.worksheets;
         const active = sheets.getActiveWorksheet();
-        sheets.load("items/name,items/id");
-        const dateProbe = context.workbook.functions?.date(1904, 1, 2);
-        dateProbe?.load("value");
+        sheets.load("items/name,items/id,items/visibility");
         active.load("name");
         await context.sync();
 
         excelActiveName = active.name;
 
-        const ranges = sheets.items.map((ws) => {
+        let date1904 = false;
+        try {
+          const canProbeDate =
+            typeof Office === "undefined" ||
+            !Office.context ||
+            !Office.context.requirements ||
+            typeof Office.context.requirements.isSetSupported !== "function" ||
+            Office.context.requirements.isSetSupported("ExcelApi", "1.9");
+          if (canProbeDate && context.workbook.functions && typeof context.workbook.functions.date === "function") {
+            const dateProbe = context.workbook.functions.date(1904, 1, 2);
+            dateProbe?.load("value");
+            await context.sync();
+            date1904 = dateProbe?.value === 1;
+          }
+        } catch {
+          date1904 = false;
+        }
+
+        const visibleItems = sheets.items.filter((ws) => ws.visibility !== "VeryHidden");
+        const targetItems = visibleItems.length ? visibleItems : sheets.items;
+        const ranges = targetItems.map((ws) => {
           const ur = ws.getUsedRangeOrNullObject(true);
           ur.load(["isNullObject", "values", "text", "numberFormat", "rowIndex", "columnIndex"]);
           return { ws, ur };
@@ -361,9 +427,11 @@
         await context.sync();
 
         for (const { ws, ur } of ranges) {
-          const sheet = ur.isNullObject ? parseGridToSheet(ws.name, []) :
-            parseGridToSheet(ws.name, readGrid(ur, dateProbe?.value === 1), ur.rowIndex, ur.columnIndex);
+          const sheet = ur.isNullObject
+            ? parseGridToSheet(ws.name, [])
+            : parseGridToSheet(ws.name, readGrid(ur, date1904), ur.rowIndex, ur.columnIndex);
           sheet.excelId = ws.id;
+          sheet.columnFormats = prevFormatsBySheet.get(ws.name) || {};
           parsedSheets.push(sheet);
         }
       });
@@ -379,6 +447,7 @@
       } else {
         openOverview();
       }
+      broadcastSnapshotToDialog();
     } catch (err) {
       showToast(err.message || String(err), "error", 5000);
     } finally {
@@ -387,6 +456,7 @@
   }
 
   async function loadPreviewWorkbook() {
+    if (state.isExcelHost || isDefinitelyInsideExcelUrl()) return;
     let loadedSheets = [];
     if (window.BrowserWorkbookEngine && window.BrowserWorkbookEngine.DEMO_SHEETS) {
       loadedSheets = window.BrowserWorkbookEngine.DEMO_SHEETS.map((d) =>
@@ -406,7 +476,8 @@
         loadedSheets.push(parseGridToSheet(meta.name, grid, 0, 0));
       }
     }
-    if (state.isExcelHost) return;
+    if (state.isExcelHost || isDefinitelyInsideExcelUrl()) return;
+    state.isPreviewData = true;
     state.sheets = loadedSheets;
     renderSheetStrip();
     if (state.activeSheetName && state.sheets.some((s) => s.name === state.activeSheetName)) {
@@ -706,10 +777,17 @@
             bar: Excel.ChartType.columnClustered,
             hbar: Excel.ChartType.barClustered,
             line: Excel.ChartType.lineMarkers,
-            donut: Excel.ChartType.doughnut, area: Excel.ChartType.area, pie: Excel.ChartType.pie,
-            histogram: Excel.ChartType.columnClustered, funnel: Excel.ChartType.funnel, radar: Excel.ChartType.radar,
+            donut: Excel.ChartType.doughnut,
+            area: Excel.ChartType.area,
+            pie: Excel.ChartType.pie,
+            scatter: Excel.ChartType.xyscatter,
+            stacked_bar: Excel.ChartType.columnStacked,
+            grouped_bar: Excel.ChartType.columnClustered,
+            histogram: Excel.ChartType.columnClustered,
+            funnel: Excel.ChartType.funnel,
+            radar: Excel.ChartType.radar,
           };
-          const chartRange = ws.getRangeByIndexes(0, 0, allRows.length, 2);
+          const chartRange = ws.getRangeByIndexes(0, 0, allRows.length, Math.max(2, headers.length));
           const chart = ws.charts.add(chartMap[includeChartType] || Excel.ChartType.columnClustered, chartRange, Excel.ChartSeriesBy.auto);
           chart.title.text = baseTitle;
           chart.left = 340;
@@ -922,6 +1000,7 @@
     state.activeTab = tab;
     document.querySelectorAll(".addin-tab-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
     $("addinTabData").classList.toggle("hidden", tab !== "data");
+    if ($("addinTabDashboard")) $("addinTabDashboard").classList.toggle("hidden", tab !== "dashboard");
     $("addinTabAnalytics").classList.toggle("hidden", tab !== "analytics");
     $("addinTabPivot").classList.toggle("hidden", tab !== "pivot");
     $("addinTabCharts").classList.toggle("hidden", tab !== "charts");
@@ -935,6 +1014,7 @@
     $("addinSheetDims").textContent = `${sheet.rows.length} × ${sheet.columns.length}`;
 
     if (state.activeTab === "data") renderDataTab(sheet);
+    else if (state.activeTab === "dashboard") renderDashboardTab(sheet);
     else if (state.activeTab === "analytics") renderAnalyticsTab(sheet);
     else if (state.activeTab === "pivot") renderPivotTab(sheet);
     else if (state.activeTab === "charts") renderChartsTab(sheet);
@@ -1100,8 +1180,14 @@
         let html = `<td style="text-align:center;"><input type="checkbox" class="r-chk" ${ui.selectedIds.has(row._id) ? "checked" : ""} /></td>`;
         sheet.columns.forEach((c) => {
           const val = row.values[c];
-          const isNum = sheet.columnTypes[c] === "number" && toNum(val) !== null;
-          const cellHtml = formatBadgeCell(val, isNum);
+          const fmtSpec = sheet.columnFormats && sheet.columnFormats[c];
+          const isNum = (sheet.columnTypes[c] === "number" || (fmtSpec && ["number", "integer", "currency", "percentage"].includes(fmtSpec.type))) && toNum(val) !== null;
+          let cellHtml;
+          if (fmtSpec && window.SheetFormat && typeof window.SheetFormat.formatCellValue === "function" && val !== "" && val !== null && val !== undefined) {
+            cellHtml = esc(window.SheetFormat.formatCellValue(val, fmtSpec, state.lang));
+          } else {
+            cellHtml = formatBadgeCell(val, isNum);
+          }
           html += `<td class="editable-cell ${isNum ? "num-cell" : ""}" data-col="${esc(c)}" title="${esc(String(val ?? ""))}">${cellHtml}</td>`;
         });
         html += `
@@ -1258,12 +1344,108 @@
     setTimeout(() => {
       window.ExcelCharts.render($("addinPivotChart"), { type: "hbar", items });
     }, 20);
+    if (window.SheetStudioCustomSelect && $("addinTabPivot")) {
+      window.SheetStudioCustomSelect.scanAndEnhance($("addinTabPivot"));
+    }
+  }
+
+  function renderDashboardTab(sheet) {
+    if (!window.BrowserAnalytics || typeof window.BrowserAnalytics.computeSmartDashboard !== "function") return;
+    const ui = getUi(sheet.name);
+    if (!ui.dashSlicers) ui.dashSlicers = {};
+
+    const dash = window.BrowserAnalytics.computeSmartDashboard(sheet, {
+      slicers: ui.dashSlicers,
+      lang: state.lang,
+    });
+
+    const kpiBox = $("addinDashKpis");
+    if (kpiBox) {
+      kpiBox.innerHTML = (dash.kpis || [])
+        .slice(0, 6)
+        .map((k) => {
+          const valStr = typeof k.value === "number" ? window.ExcelCharts.fmtNum(k.value) : esc(String(k.value ?? "—"));
+          const sub = k.subtitle ? `<span class="kpi-sub">${esc(k.subtitle)}</span>` : "";
+          return `<div class="kpi-card"><span class="kpi-label">${esc(k.label || k.title || "")}</span><span class="kpi-value">${valStr}</span>${sub}</div>`;
+        })
+        .join("");
+    }
+
+    const slicerBox = $("addinDashSlicers");
+    if (slicerBox) {
+      const catSlicers = (dash.slicers || []).slice(0, 2);
+      const hasAnyActive = Object.values(ui.dashSlicers).some((arr) => Array.isArray(arr) && arr.length > 0);
+      if (catSlicers.length) {
+        slicerBox.classList.remove("hidden");
+        slicerBox.innerHTML = `
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+            <strong style="font-size:12px;">${msg("فلاتر الداشبورد الذكي", "Smart Slicers")}</strong>
+            ${hasAnyActive ? `<button type="button" id="addinClearSlicersBtn" class="btn btn-ghost btn-sm" style="height:24px;font-size:11px;">${msg("مسح الكل", "Reset")}</button>` : ""}
+          </div>
+          ${catSlicers
+            .map((sl) => {
+              const selected = new Set(ui.dashSlicers[sl.column] || []);
+              const opts = (sl.options || [])
+                .slice(0, 8)
+                .map((o) => {
+                  const val = String(o.value ?? o.label ?? "");
+                  const active = selected.has(val);
+                  return `<button type="button" class="sheet-pill addin-slicer-chip ${active ? "active" : ""}" data-slicer-col="${esc(sl.column)}" data-slicer-val="${esc(val)}" style="padding:3px 8px;font-size:11px;">${esc(val)} <span class="pill-cnt">${o.count ?? ""}</span></button>`;
+                })
+                .join("");
+              return `<div style="display:flex;flex-direction:column;gap:4px;"><span class="muted-text" style="font-size:11px;">${esc(sl.column)}</span><div style="display:flex;flex-wrap:wrap;gap:4px;">${opts}</div></div>`;
+            })
+            .join("")}
+        `;
+        slicerBox.querySelector("#addinClearSlicersBtn")?.addEventListener("click", () => {
+          ui.dashSlicers = {};
+          renderDashboardTab(sheet);
+        });
+        slicerBox.querySelectorAll(".addin-slicer-chip").forEach((chip) => {
+          chip.addEventListener("click", () => {
+            const col = chip.dataset.slicerCol;
+            const val = chip.dataset.slicerVal;
+            const cur = new Set(ui.dashSlicers[col] || []);
+            if (cur.has(val)) cur.delete(val);
+            else cur.add(val);
+            if (cur.size) ui.dashSlicers[col] = [...cur];
+            else delete ui.dashSlicers[col];
+            renderDashboardTab(sheet);
+          });
+        });
+      } else {
+        slicerBox.classList.add("hidden");
+      }
+    }
+
+    const chartsBox = $("addinDashCharts");
+    if (chartsBox) {
+      const charts = (dash.charts || []).slice(0, 4);
+      chartsBox.innerHTML = charts
+        .map(
+          (ch, idx) => `
+          <div class="addin-card-compact">
+            <h3 style="font-size:12.5px;">${esc(ch.title || `${ch.y_col || ""} / ${ch.x_col || ""}`)}</h3>
+            <div id="addinDashChart_${idx}" class="addin-chart-box" style="height:220px;"></div>
+          </div>`
+        )
+        .join("");
+      setTimeout(() => {
+        charts.forEach((ch, idx) => {
+          const el = $(`addinDashChart_${idx}`);
+          if (el) window.ExcelCharts.render(el, ch);
+        });
+      }, 25);
+    }
+    state.lastDash = dash;
   }
 
   function addinChart(sheet) {
     const type = $("addinChartType").value, agg = $("addinChartAgg").value;
     const x = $("addinChartX").value, y = $("addinChartY").value;
-    const spec = { type, x_col: type === "histogram" ? y : x, y_col: y, agg, limit: 18 };
+    const seriesEl = $("addinChartSeries");
+    const series_col = seriesEl ? seriesEl.value : undefined;
+    const spec = { type, x_col: type === "histogram" ? y : x, y_col: y, series_col, agg, limit: 18 };
     return window.BrowserAnalytics.computeSmartDashboard(sheet, { chart_specs: [spec] }).charts[0];
   }
 
@@ -1271,11 +1453,19 @@
     const xSel = $("addinChartX");
     const ySel = $("addinChartY");
     const aSel = $("addinChartAgg");
+    const sSel = $("addinChartSeries");
+    const sGrp = $("addinChartSeriesGroup");
 
     if (xSel.dataset.sheet !== sheet.name) {
       xSel.dataset.sheet = sheet.name;
       xSel.innerHTML = sheet.columns.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join("");
       if (sheet.recommendedGroup) xSel.value = sheet.recommendedGroup;
+
+      if (sSel) {
+        sSel.innerHTML = sheet.columns.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join("");
+        const altCat = sheet.columns.find((c) => c !== xSel.value && sheet.columnTypes[c] !== "number") || sheet.columns[1] || sheet.columns[0];
+        if (altCat) sSel.value = altCat;
+      }
 
       ySel.innerHTML = (sheet.numericColumns.length ? sheet.numericColumns : sheet.columns)
         .map((c) => `<option value="${esc(c)}">${esc(c)}</option>`)
@@ -1283,14 +1473,22 @@
       if (sheet.recommendedValue) ySel.value = sheet.recommendedValue;
       if (!sheet.numericColumns.length) aSel.value = "count";
     }
-    const histogram = $("addinChartType").value === "histogram";
+    const cType = $("addinChartType").value;
+    const histogram = cType === "histogram";
+    const scatter = cType === "scatter";
+    const multiSeries = cType === "stacked_bar" || cType === "grouped_bar";
     xSel.disabled = histogram;
-    aSel.disabled = histogram;
-    ySel.disabled = !histogram && aSel.value === "count";
+    aSel.disabled = histogram || scatter;
+    ySel.disabled = !histogram && !scatter && aSel.value === "count";
+    if (sGrp) sGrp.classList.toggle("hidden", !multiSeries);
+
     const chart = addinChart(sheet);
     setTimeout(() => {
       state.activeChartInst = window.ExcelCharts.render($("addinChartCanvasBox"), chart);
     }, 20);
+    if (window.SheetStudioCustomSelect && $("addinTabCharts")) {
+      window.SheetStudioCustomSelect.scanAndEnhance($("addinTabCharts"));
+    }
   }
 
   // --- Modals ---
@@ -1310,6 +1508,9 @@
     });
     $("modalBackdrop").classList.remove("hidden");
     if (onMount) onMount($("modalBody"), closeModal);
+    if (window.SheetStudioCustomSelect && $("modalBody")) {
+      window.SheetStudioCustomSelect.scanAndEnhance($("modalBody"));
+    }
   }
 
   function closeModal() {
@@ -2092,7 +2293,535 @@
     });
   }
 
-  // --- Theme, Language & Event Binding ---
+  function openFormatColModal(sheet) {
+    if (!window.SheetFormat) return;
+    const colOpts = sheet.columns.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join("");
+    openModal({
+      title: msg("استوديو تنسيق الأعمدة مباشرة في Excel", "Live Excel Column Formatting Studio"),
+      bodyHtml: `
+        <div style="display:flex;flex-direction:column;gap:10px;">
+          <div class="form-group">
+            <label>${msg("اختر العمود", "Column")}</label>
+            <select id="afmtCol" class="input">${colOpts}</select>
+          </div>
+          <div class="form-group">
+            <label>${msg("نوع التنسيق", "Format Type")}</label>
+            <select id="afmtType" class="input">
+              <option value="currency">${msg("عملة (Currency)", "Currency")}</option>
+              <option value="percentage">${msg("نسبة مئوية (%)", "Percentage (%)")}</option>
+              <option value="number">${msg("رقم عشري (Decimal)", "Decimal Number")}</option>
+              <option value="integer">${msg("عدد صحيح (Integer)", "Integer")}</option>
+              <option value="date">${msg("تاريخ (Date)", "Date")}</option>
+              <option value="boolean">${msg("منطقي (نعم / لا)", "Boolean (Yes / No)")}</option>
+              <option value="text">${msg("نص صريح (@)", "Plain Text (@)")}</option>
+            </select>
+          </div>
+          <div id="afmtCurrencyWrap" class="form-group">
+            <label>${msg("رمز العملة", "Currency Symbol")}</label>
+            <select id="afmtCurr" class="input">
+              <option value="$|prefix">$ (USD)</option>
+              <option value="د.ع|suffix">د.ع (IQD)</option>
+              <option value="ر.س|suffix">ر.س (SAR)</option>
+              <option value="د.إ|suffix">د.إ (AED)</option>
+              <option value="€|prefix">€ (EUR)</option>
+              <option value="£|prefix">£ (GBP)</option>
+            </select>
+          </div>
+          <div id="afmtDecWrap" class="form-group">
+            <label>${msg("المنازل العشرية", "Decimal Places")}</label>
+            <select id="afmtDec" class="input">
+              <option value="0">0</option>
+              <option value="1">1</option>
+              <option value="2" selected>2</option>
+              <option value="3">3</option>
+            </select>
+          </div>
+          <div id="afmtDateWrap" class="form-group hidden">
+            <label>${msg("صيغة التاريخ", "Date Format")}</label>
+            <select id="afmtDate" class="input">
+              <option value="YYYY-MM-DD">YYYY-MM-DD (2026-12-31)</option>
+              <option value="DD/MM/YYYY">DD/MM/YYYY (31/12/2026)</option>
+              <option value="MM/DD/YYYY">MM/DD/YYYY (12/31/2026)</option>
+            </select>
+          </div>
+          <div id="afmtPreview" class="addin-card-compact" style="font-size:12px;"></div>
+        </div>
+      `,
+      onMount: (body) => {
+        function currentSpec() {
+          const type = body.querySelector("#afmtType").value;
+          const [currency_symbol, currency_position] = body.querySelector("#afmtCurr").value.split("|");
+          const decimals = Number(body.querySelector("#afmtDec").value);
+          const date_format = body.querySelector("#afmtDate").value;
+          return window.SheetFormat.normalize({
+            type,
+            currency_symbol,
+            currency_position,
+            decimals,
+            thousands: true,
+            date_format,
+            percent_scale: "auto",
+          });
+        }
+        function updateUi() {
+          const type = body.querySelector("#afmtType").value;
+          body.querySelector("#afmtCurrencyWrap").classList.toggle("hidden", type !== "currency");
+          body.querySelector("#afmtDecWrap").classList.toggle("hidden", !["currency", "percentage", "number"].includes(type));
+          body.querySelector("#afmtDateWrap").classList.toggle("hidden", type !== "date");
+          const col = body.querySelector("#afmtCol").value;
+          const spec = currentSpec();
+          const prev = window.SheetFormat.previewColumnFormat(sheet.rows, col, spec, { lang: state.lang, sample_limit: 4 });
+          const sampleHtml = prev.samples.length
+            ? prev.samples.map((s) => `<div style="display:flex;justify-content:space-between;gap:8px;"><span class="muted-text">${esc(String(s.before))}</span><strong>← ${esc(String(s.after_display))}</strong></div>`).join("")
+            : `<span class="muted-text">${msg("لا توجد قيم للمعاينة في هذا العمود", "No values in column to preview")}</span>`;
+          body.querySelector("#afmtPreview").innerHTML = `
+            <div style="display:flex;justify-content:space-between;align-items:center;">
+              <strong>${msg("معاينة التنسيق", "Live Preview")}</strong>
+              <code style="font-size:11px;color:var(--accent);">${esc(prev.excel_num_fmt)}</code>
+            </div>
+            ${sampleHtml}
+          `;
+        }
+        ["#afmtCol", "#afmtType", "#afmtCurr", "#afmtDec", "#afmtDate"].forEach((sel) =>
+          body.querySelector(sel).addEventListener("change", updateUi)
+        );
+        updateUi();
+      },
+      buttons: [
+        { label: msg("إلغاء", "Cancel"), onClick: (c) => c() },
+        {
+          label: msg("تطبيق في Excel", "Apply in Excel"),
+          variant: "btn-primary",
+          onClick: async (close) => {
+            const col = $("afmtCol").value;
+            const type = $("afmtType").value;
+            const [currency_symbol, currency_position] = $("afmtCurr").value.split("|");
+            const decimals = Number($("afmtDec").value);
+            const date_format = $("afmtDate").value;
+            const spec = window.SheetFormat.normalize({
+              type,
+              currency_symbol,
+              currency_position,
+              decimals,
+              thousands: true,
+              date_format,
+              percent_scale: "auto",
+            });
+            const colIdx = sheet.columns.indexOf(col);
+            if (colIdx < 0) return;
+            const newVals = sheet.rows.map((r) => {
+              const raw = r.values[col];
+              if (raw === "" || raw === null || raw === undefined) return "";
+              const res = window.SheetFormat.coerceValue(raw, spec);
+              return res.ok ? res.value : raw;
+            });
+            const displaySpec = spec.type === "percentage" ? { ...spec, percent_scale: "fraction" } : spec;
+            const numFmtMask = window.SheetFormat.getExcelNumFmt(displaySpec);
+            close();
+
+            if (state.isExcelHost && sheet.rows.length > 0) {
+              setLoading(true, msg("جاري تنسيق العمود في Excel...", "Formatting column in Excel..."));
+              try {
+                await Excel.run(async (context) => {
+                  const ws = context.workbook.worksheets.getItem(sheet.name);
+                  const absCol = sheet.startColIdx + colIdx;
+                  for (let i = 0; i < sheet.rows.length; i++) {
+                    const cell = ws.getCell(sheet.rows[i]._excelRow, absCol);
+                    cell.values = [[newVals[i]]];
+                    if (numFmtMask) cell.numberFormat = [[numFmtMask]];
+                  }
+                  ws.getUsedRange().format.autofitColumns();
+                  await context.sync();
+                });
+              } finally {
+                setLoading(false);
+              }
+            }
+            sheet.rows.forEach((r, i) => { r.values[col] = newVals[i]; });
+            sheet.columnFormats = sheet.columnFormats || {};
+            sheet.columnFormats[col] = displaySpec;
+            if (["currency", "percentage", "number", "integer"].includes(displaySpec.type)) {
+              sheet.columnTypes[col] = "number";
+              if (!sheet.numericColumns.includes(col)) sheet.numericColumns.push(col);
+            }
+            renderActiveSheet();
+            broadcastSnapshotToDialog();
+            showToast(msg(`تم تنسيق العمود «${col}» في Excel ✓`, `Formatted column '${col}' in Excel ✓`));
+          },
+        },
+      ],
+    });
+  }
+
+  function openCrossAnalyticsModal() {
+    if (!window.BrowserAnalytics || typeof window.BrowserAnalytics.computeCrossAnalytics !== "function") return;
+    const tempStore = {
+      sheets: new Map(
+        state.sheets.map((s) => [
+          s.name,
+          { name: s.name, columns: [...s.columns], rows: s.rows.map((r, i) => ({ _id: i + 1, values: { ...r.values } })) },
+        ])
+      ),
+    };
+    const report = window.BrowserAnalytics.computeCrossAnalytics(tempStore);
+    const summary = report.workbook_summary || {};
+    const rels = report.relationships || [];
+
+    const relsHtml = rels.length
+      ? rels
+          .slice(0, 8)
+          .map(
+            (rel) => `
+          <div class="addin-card-compact" style="padding:10px;gap:5px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+              <strong style="font-size:12.5px;">${esc(rel.from_sheet || rel.source_sheet)} ↔ ${esc(rel.to_sheet || rel.target_sheet)}</strong>
+              <span class="meta-pill">${Math.round((rel.match_rate ?? rel.overlap_pct ?? 0) * (rel.match_rate <= 1 ? 100 : 1))}%</span>
+            </div>
+            <span class="muted-text" style="font-size:11.5px;">${msg("مفتاح الربط:", "Join Key:")} <code>${esc(rel.from_col || rel.source_column)} = ${esc(rel.to_col || rel.target_column)}</code></span>
+          </div>`
+          )
+          .join("")
+      : `<div class="muted-text" style="font-size:12.5px;padding:10px 0;">${msg("افتح شيتين أو أكثر بأعمدة مشتركة لاكتشاف العلاقات تلقائياً.", "Add 2+ sheets with shared keys to detect cross-sheet joins.")}</div>`;
+
+    openModal({
+      title: msg("الإحصائيات المترابطة وجودة الملف", "Cross-Sheet Analytics & Workbook Health"),
+      bodyHtml: `
+        <div style="display:flex;flex-direction:column;gap:10px;">
+          <div class="addin-kpi-grid">
+            <div class="kpi-card"><span class="kpi-label">${msg("جودة البيانات", "Health Score")}</span><span class="kpi-value">${summary.health_score ?? 100}%</span></div>
+            <div class="kpi-card"><span class="kpi-label">${msg("العلاقات المكتشفة", "Relationships")}</span><span class="kpi-value">${rels.length}</span></div>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:6px;max-height:46vh;overflow-y:auto;">${relsHtml}</div>
+        </div>
+      `,
+      buttons: [
+        { label: msg("إغلاق", "Close"), onClick: (c) => c() },
+        {
+          label: msg("فتح الاستوديو الكامل بحجم الشاشة ⛶", "Open Fullscreen Studio ⛶"),
+          variant: "btn-primary",
+          onClick: (close) => {
+            close();
+            openFullscreenStudio("cross_analytics");
+          },
+        },
+      ],
+    });
+  }
+
+  // --- Fullscreen Studio Dialog (Office.context.ui.displayDialogAsync) & Two-Way Live Excel Bridge ---
+
+  let bridgeChannel = null;
+  try {
+    if (typeof BroadcastChannel !== "undefined") {
+      bridgeChannel = new BroadcastChannel("sheetstudio_excel_bridge");
+      bridgeChannel.onmessage = (ev) => {
+        if (ev && ev.data) handleDialogInboundMessage(ev.data);
+      };
+    }
+  } catch {
+    bridgeChannel = null;
+  }
+
+  if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    window.addEventListener("message", (ev) => {
+      if (ev.origin && typeof window.location !== "undefined" && window.location.origin && ev.origin !== window.location.origin) return;
+      if (ev.data && typeof ev.data === "object" && String(ev.data.type || "").startsWith("SS_")) {
+        handleDialogInboundMessage(ev.data);
+      }
+    });
+  }
+
+  const inboundChunks = new Map();
+  function sendToFullscreenDialog(obj) {
+    const raw = JSON.stringify(obj);
+    if (bridgeChannel) {
+      try { bridgeChannel.postMessage(obj); } catch { /* ignore */ }
+    }
+    if (state.popupWin && !state.popupWin.closed) {
+      try { state.popupWin.postMessage(obj, window.location.origin); } catch { /* ignore */ }
+    }
+    const dlg = state.activeDialog;
+    if (!dlg || typeof dlg.messageChild !== "function") return;
+    const CHUNK_LEN = 160000;
+    if (raw.length <= CHUNK_LEN) {
+      try { dlg.messageChild(raw); } catch { /* ignore */ }
+      return;
+    }
+    const id = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const total = Math.ceil(raw.length / CHUNK_LEN);
+    for (let i = 0; i < total; i++) {
+      try {
+        dlg.messageChild(JSON.stringify({ __ssChunkId: id, idx: i, total, part: raw.slice(i * CHUNK_LEN, (i + 1) * CHUNK_LEN) }));
+      } catch {
+        break;
+      }
+    }
+  }
+
+  function buildWorkbookSnapshotPayload(initialView = null) {
+    return {
+      filename: state.isExcelHost ? msg("ملف Excel المفتوح", "Open Excel Workbook") : "Preview Workbook",
+      activeSheetName: state.activeSheetName || (state.sheets[0] && state.sheets[0].name) || null,
+      initialView,
+      sheets: state.sheets.map((s) => ({
+        name: s.name,
+        columns: [...s.columns],
+        column_formats: s.columnFormats ? JSON.parse(JSON.stringify(s.columnFormats)) : {},
+        headerRowIdx: s.headerRowIdx || 0,
+        startColIdx: s.startColIdx || 0,
+        rows: s.rows.map((r, idx) => ({ _id: r._id || idx + 1, values: { ...r.values } })),
+      })),
+    };
+  }
+
+  function broadcastSnapshotToDialog(initialView = null) {
+    if (!state.activeDialog && !bridgeChannel && !(state.popupWin && !state.popupWin.closed)) return;
+    sendToFullscreenDialog({
+      type: "SS_WORKBOOK_SNAPSHOT",
+      payload: buildWorkbookSnapshotPayload(initialView),
+    });
+  }
+
+  async function applySnapshotToExcel(snapshot, requestedActiveSheet = null) {
+    if (!snapshot || !Array.isArray(snapshot.sheets) || !snapshot.sheets.length) return;
+
+    if (!state.isExcelHost) {
+      state.sheets = snapshot.sheets.map((s) => {
+        const matrix = (s.rows || []).map((r) => s.columns.map((c) => (r.values ? r.values[c] : "") ?? ""));
+        const parsed = parseGridToSheet(s.name, [s.columns, ...matrix], s.headerRowIdx || 0, s.startColIdx || 0);
+        parsed.columnFormats = s.column_formats || {};
+        return parsed;
+      });
+      renderSheetStrip();
+      if (requestedActiveSheet && state.sheets.some((s) => s.name === requestedActiveSheet)) {
+        openSheet(requestedActiveSheet, state.activeTab, false);
+      } else {
+        renderActiveSheet();
+      }
+      sendToFullscreenDialog({ type: "SS_SYNC_ACK", ok: true });
+      return;
+    }
+
+    const prevMap = new Map(state.sheets.map((s) => [s.name, s]));
+    const incomingNamesLower = new Set(snapshot.sheets.map((s) => String(s.name).toLowerCase()));
+
+    try {
+      await Excel.run(async (context) => {
+        const wsCol = context.workbook.worksheets;
+        wsCol.load("items/name,items/id");
+        await context.sync();
+
+        const existingByLower = new Map(wsCol.items.map((w) => [w.name.toLowerCase(), w]));
+
+        for (const snapSheet of snapshot.sheets) {
+          const prev = prevMap.get(snapSheet.name);
+          const cols = snapSheet.columns && snapSheet.columns.length ? snapSheet.columns : ["Column 1"];
+          const rowsMatrix = (snapSheet.rows || []).map((r) =>
+            cols.map((c) => coerceVal(r && r.values ? r.values[c] : ""))
+          );
+          const allRows = [cols, ...rowsMatrix];
+          let ws = existingByLower.get(snapSheet.name.toLowerCase());
+
+          if (!ws) {
+            ws = wsCol.add(snapSheet.name);
+            existingByLower.set(snapSheet.name.toLowerCase(), ws);
+            const rng = ws.getRangeByIndexes(0, 0, allRows.length, cols.length);
+            rng.values = allRows;
+            const hdr = ws.getRangeByIndexes(0, 0, 1, cols.length);
+            hdr.format.font.bold = true;
+            hdr.format.fill.color = "#0F766E";
+            hdr.format.font.color = "#FFFFFF";
+            if (snapSheet.column_formats && window.SheetFormat && rowsMatrix.length > 0) {
+              cols.forEach((c, cIdx) => {
+                const fSpec = snapSheet.column_formats[c];
+                if (fSpec) {
+                  const mask = window.SheetFormat.getExcelNumFmt(fSpec);
+                  if (mask) {
+                    ws.getRangeByIndexes(1, cIdx, rowsMatrix.length, 1).numberFormat = Array.from({ length: rowsMatrix.length }, () => [mask]);
+                  }
+                }
+              });
+            }
+            rng.format.autofitColumns();
+          } else {
+            const prevSig = prev
+              ? JSON.stringify({
+                  c: prev.columns,
+                  r: prev.rows.map((r) => prev.columns.map((c) => coerceVal(r.values[c]))),
+                  f: prev.columnFormats || {},
+                })
+              : "";
+            const nextSig = JSON.stringify({
+              c: cols,
+              r: rowsMatrix,
+              f: snapSheet.column_formats || {},
+            });
+            if (prevSig === nextSig) continue;
+
+            const baseRow = prev ? prev.headerRowIdx : 0;
+            const baseCol = prev ? prev.startColIdx : 0;
+            if (prev) {
+              const oldLastRow = prev.rows.length
+                ? Math.max(...prev.rows.map((r) => r._excelRow))
+                : baseRow;
+              const oldHeight = Math.max(1, oldLastRow - baseRow + 1);
+              const oldWidth = Math.max(1, prev.columns.length);
+              if (oldHeight > allRows.length || oldWidth > cols.length) {
+                ws.getRangeByIndexes(baseRow, baseCol, oldHeight, oldWidth).clear(Excel.ClearApplyTo.contents);
+              }
+            }
+            const rng = ws.getRangeByIndexes(baseRow, baseCol, allRows.length, cols.length);
+            rng.values = allRows;
+            ws.getRangeByIndexes(baseRow, baseCol, 1, cols.length).format.font.bold = true;
+            if (snapSheet.column_formats && window.SheetFormat && rowsMatrix.length > 0) {
+              cols.forEach((c, cIdx) => {
+                const fSpec = snapSheet.column_formats[c];
+                if (fSpec) {
+                  const mask = window.SheetFormat.getExcelNumFmt(fSpec);
+                  if (mask) {
+                    ws.getRangeByIndexes(baseRow + 1, baseCol + cIdx, rowsMatrix.length, 1).numberFormat = Array.from(
+                      { length: rowsMatrix.length },
+                      () => [mask]
+                    );
+                  }
+                }
+              });
+            }
+            rng.format.autofitColumns();
+          }
+        }
+
+        // Delete sheets that were explicitly removed in Fullscreen Studio (keep at least 1 sheet)
+        let remaining = existingByLower.size;
+        for (const prev of state.sheets) {
+          if (remaining <= 1) break;
+          if (!incomingNamesLower.has(prev.name.toLowerCase())) {
+            const ws = existingByLower.get(prev.name.toLowerCase());
+            if (ws) {
+              ws.delete();
+              remaining -= 1;
+            }
+          }
+        }
+
+        if (requestedActiveSheet && existingByLower.has(requestedActiveSheet.toLowerCase())) {
+          await queueActivation(context, existingByLower.get(requestedActiveSheet.toLowerCase()));
+        }
+        await context.sync();
+      });
+
+      // Preserve updated columnFormats across resync
+      const newFormats = new Map(snapshot.sheets.map((s) => [s.name, s.column_formats || {}]));
+      await syncFromExcel(true);
+      state.sheets.forEach((s) => {
+        if (newFormats.has(s.name)) s.columnFormats = newFormats.get(s.name);
+      });
+      sendToFullscreenDialog({ type: "SS_SYNC_ACK", ok: true });
+    } catch (err) {
+      sendToFullscreenDialog({ type: "SS_SYNC_ACK", ok: false, error: err.message || String(err) });
+      showToast(err.message || String(err), "error");
+    }
+  }
+
+  let pendingFullscreenView = null;
+  async function handleDialogInboundMessage(rawOrObj) {
+    let data = rawOrObj;
+    if (typeof rawOrObj === "string") {
+      try {
+        data = JSON.parse(rawOrObj);
+      } catch {
+        return;
+      }
+    }
+    if (!data || typeof data !== "object") return;
+
+    if (data.__ssChunkId) {
+      let entry = inboundChunks.get(data.__ssChunkId);
+      if (!entry) {
+        entry = { total: data.total, parts: new Array(data.total), count: 0 };
+        inboundChunks.set(data.__ssChunkId, entry);
+      }
+      if (entry.parts[data.idx] === undefined) {
+        entry.parts[data.idx] = data.part;
+        entry.count += 1;
+      }
+      if (entry.count === entry.total) {
+        inboundChunks.delete(data.__ssChunkId);
+        await handleDialogInboundMessage(entry.parts.join(""));
+      }
+      return;
+    }
+
+    if (data.type === "SS_DIALOG_READY") {
+      broadcastSnapshotToDialog(pendingFullscreenView);
+      pendingFullscreenView = null;
+    } else if (data.type === "SS_PULL_FROM_EXCEL") {
+      await syncFromExcel(true);
+      broadcastSnapshotToDialog();
+    } else if (data.type === "SS_APPLY_SNAPSHOT") {
+      await applySnapshotToExcel(data.payload, data.activeSheetName || null);
+    } else if (data.type === "SS_CLOSE_DIALOG") {
+      if (state.activeDialog) {
+        try { state.activeDialog.close(); } catch { /* ignore */ }
+        state.activeDialog = null;
+      }
+      await syncFromExcel(true);
+    }
+  }
+
+  function openFullscreenStudio(initialView = null) {
+    pendingFullscreenView = initialView;
+    const baseHref = (typeof window !== "undefined" && window.location && window.location.href) || "https://sheet-studio.m0stafa.dev/addin.html";
+    const dialogUrl = new URL(
+      `./index.html?excelDialog=1&lang=${encodeURIComponent(state.lang)}&theme=${encodeURIComponent(state.theme)}&v=1.2.0`,
+      baseHref
+    ).toString();
+
+    if (
+      state.isExcelHost &&
+      typeof Office !== "undefined" &&
+      Office.context &&
+      Office.context.ui &&
+      typeof Office.context.ui.displayDialogAsync === "function"
+    ) {
+      if (state.activeDialog) {
+        try { state.activeDialog.close(); } catch { /* ignore */ }
+        state.activeDialog = null;
+      }
+      const isOnline =
+        (Office.PlatformType && Office.context.platform === Office.PlatformType.OfficeOnline) ||
+        /officeapps\.live\.com|office\.com|sharepoint\.com|office365\.com/i.test(
+          (typeof document !== "undefined" && document.referrer) || ""
+        );
+      Office.context.ui.displayDialogAsync(
+        dialogUrl,
+        { height: 90, width: 92, displayInIframe: isOnline },
+        (asyncResult) => {
+          if (asyncResult.status !== Office.AsyncResultStatus.Succeeded) {
+            showToast(
+              asyncResult.error?.message || msg("تعذر فتح نافذة ملء الشاشة داخل إكسل", "Could not open fullscreen window in Excel"),
+              "error"
+            );
+            return;
+          }
+          const dlg = asyncResult.value;
+          state.activeDialog = dlg;
+          dlg.addEventHandler(Office.EventType.DialogMessageReceived, (arg) => {
+            if (arg && arg.message) handleDialogInboundMessage(arg.message);
+          });
+          dlg.addEventHandler(Office.EventType.DialogEventReceived, () => {
+            state.activeDialog = null;
+          });
+        }
+      );
+      return;
+    }
+
+    // Standalone browser preview fallback
+    if (typeof window !== "undefined" && typeof window.open === "function") {
+      state.popupWin = window.open(dialogUrl, "_blank");
+    }
+  }
 
   function applyTheme() {
     document.documentElement.setAttribute("data-theme", state.theme);
@@ -2135,6 +2864,38 @@
   }
 
   function bindEvents() {
+    if ($("addinFullscreenBtn")) {
+      $("addinFullscreenBtn").addEventListener("click", () => openFullscreenStudio());
+    }
+    if ($("addinOpenFullDashBtn")) {
+      $("addinOpenFullDashBtn").addEventListener("click", () => openFullscreenStudio("dashboard"));
+    }
+    if ($("overviewCrossBtn")) {
+      $("overviewCrossBtn").addEventListener("click", openCrossAnalyticsModal);
+    }
+    if ($("addinFormatColBtn")) {
+      $("addinFormatColBtn").addEventListener("click", () => {
+        const sh = getActiveSheet();
+        if (sh) openFormatColModal(sh);
+      });
+    }
+    if ($("addinSaveDashBtn")) {
+      $("addinSaveDashBtn").addEventListener("click", async () => {
+        const sh = getActiveSheet();
+        if (!sh) return;
+        const dash = state.lastDash || (window.BrowserAnalytics && window.BrowserAnalytics.computeSmartDashboard(sh, { lang: state.lang }));
+        if (!dash) return;
+        const headers = [msg("المؤشر / المجموعة", "Metric / Group"), msg("القيمة", "Value"), msg("تفاصيل", "Details")];
+        const rows = [];
+        (dash.kpis || []).forEach((k) => rows.push([k.label || k.title || "", k.value ?? "", k.subtitle || "KPI"]));
+        (dash.charts || []).slice(0, 2).forEach((ch) => {
+          rows.push(["—", "—", ch.title || ch.type]);
+          (ch.items || []).slice(0, 12).forEach((it) => rows.push([it.label, it.value, it.share_pct != null ? `${it.share_pct}%` : ""]));
+        });
+        await writeReportSheetToExcel(`Dash_${sh.name}`, headers, rows, "bar");
+      });
+    }
+
     $("addinSyncBtn").addEventListener("click", () => syncFromExcel(true));
     $("addinThemeBtn").addEventListener("click", () => {
       state.theme = state.theme === "dark" ? "light" : "dark";
@@ -2263,6 +3024,9 @@
     ["addinChartType", "addinChartX", "addinChartAgg", "addinChartY"].forEach((id) =>
       $(id).addEventListener("change", () => { const sh = getActiveSheet(); if (sh) renderChartsTab(sh); })
     );
+    if ($("addinChartSeries")) {
+      $("addinChartSeries").addEventListener("change", () => { const sh = getActiveSheet(); if (sh) renderChartsTab(sh); });
+    }
     $("addinInsertChartBtn").addEventListener("click", () => {
       const sh = getActiveSheet();
       if (!sh) return;
@@ -2343,14 +3107,31 @@
     bootstrap(isExcel);
   }
 
+  function resolveIsExcelHost(info) {
+    if (info && typeof Office !== "undefined" && Office.HostType && info.host === Office.HostType.Excel) return true;
+    if (info && String(info.host || "").toLowerCase() === "excel") return true;
+    if (typeof Excel !== "undefined" && Excel && typeof Excel.run === "function") return true;
+    return false;
+  }
+
   function connectOffice() {
     if (typeof Office === "undefined" || !Office.onReady) return false;
-    Office.onReady(info => safeBoot(info?.host === Office.HostType.Excel));
+    Office.onReady((info) => safeBoot(resolveIsExcelHost(info)));
     return true;
   }
   if (!connectOffice()) {
     document.querySelector('script[src*="appsforoffice.microsoft.com"]')?.addEventListener("load", connectOffice, { once: true });
-    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", () => safeBoot(false), { once: true });
-    else safeBoot(false);
-  } else setTimeout(() => safeBoot(false), 1800);
+    if (!isDefinitelyInsideExcelUrl()) {
+      if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", () => safeBoot(false), { once: true });
+      else safeBoot(false);
+    }
+  } else {
+    setTimeout(() => {
+      if (!isDefinitelyInsideExcelUrl()) {
+        safeBoot(false);
+      } else if (!state.isExcelHost && typeof Excel !== "undefined" && typeof Excel.run === "function") {
+        safeBoot(true);
+      }
+    }, 1800);
+  }
 })();

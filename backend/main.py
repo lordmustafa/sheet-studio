@@ -1060,7 +1060,8 @@ async def serve_cloud_manifest() -> Response:
     if cloud_path.exists():
         primary_origin = "https://sheet-studio.m0stafa.dev"
         xml_text = (
-            xml_text.replace("https://lordmustafa.github.io/sheet-studio", primary_origin)
+            xml_text.replace("https://sheet-studio.m0stafa.dev", primary_origin)
+            .replace("https://lordmustafa.github.io/sheet-studio", primary_origin)
             .replace("https://lordmustafa.github.io", primary_origin)
             .replace("__SITE_BASE_URL__", primary_origin)
             .replace("__SITE_ORIGIN__", primary_origin)
