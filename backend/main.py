@@ -1053,13 +1053,22 @@ async def serve_manifest() -> FileResponse:
 
 
 @app.get("/SheetStudio_Cloud_Manifest.xml")
-async def serve_cloud_manifest() -> FileResponse:
+async def serve_cloud_manifest() -> Response:
     cloud_path = ROOT_DIR / "addin" / "manifest.cloud.xml"
     target = cloud_path if cloud_path.exists() else (ROOT_DIR / "addin" / "manifest.xml")
-    return FileResponse(
-        str(target),
-        media_type="application/xml",
-        filename="SheetStudio_Cloud_Manifest.xml",
+    xml_text = target.read_text(encoding="utf-8")
+    if cloud_path.exists():
+        primary_origin = "https://sheet-studio.m0stafa.dev"
+        xml_text = (
+            xml_text.replace("https://lordmustafa.github.io/sheet-studio", primary_origin)
+            .replace("https://lordmustafa.github.io", primary_origin)
+            .replace("__SITE_BASE_URL__", primary_origin)
+            .replace("__SITE_ORIGIN__", primary_origin)
+        )
+    return Response(
+        content=xml_text,
+        media_type="application/xml; charset=utf-8",
+        headers={"Content-Disposition": _content_disposition("SheetStudio_Cloud_Manifest.xml")},
     )
 
 

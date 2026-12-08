@@ -1078,10 +1078,22 @@
     const tbody = $("addinTbody");
     tbody.innerHTML = "";
     if (!pageRows.length) {
-      const emptyLabel = sheet.rows.length === 0
-        ? msg("هذا الشيت فارغ حالياً — اضغط «+ سجل» للبدء", "This sheet is empty — click '+ Row' to start")
-        : msg("لا توجد نتائج مطابقة", "No matching rows");
-      tbody.innerHTML = `<tr><td colspan="${sheet.columns.length + 2}" style="text-align:center;padding:24px;color:var(--text-muted);">${emptyLabel}</td></tr>`;
+      if (sheet.rows.length === 0) {
+        tbody.innerHTML = `
+          <tr>
+            <td colspan="${sheet.columns.length + 2}" style="text-align:center;padding:24px;color:var(--text-muted);">
+              <div style="margin-bottom:10px;">${msg("هذا الشيت فارغ حالياً — أضف أول سجل أو الصق جدولاً من Excel", "This sheet is empty — add a row or paste from Excel")}</div>
+              <div style="display:inline-flex;gap:6px;flex-wrap:wrap;justify-content:center;">
+                <button type="button" id="addinEmptyAddBtn" class="btn btn-primary btn-sm">+ ${msg("سجل جديد", "Add Row")}</button>
+                <button type="button" id="addinEmptyPasteBtn" class="btn btn-secondary btn-sm">${msg("لصق من Excel", "Paste Excel")}</button>
+              </div>
+            </td>
+          </tr>`;
+        tbody.querySelector("#addinEmptyAddBtn")?.addEventListener("click", () => openRowModal(sheet, null));
+        tbody.querySelector("#addinEmptyPasteBtn")?.addEventListener("click", () => openAddinPasteModal(sheet));
+      } else {
+        tbody.innerHTML = `<tr><td colspan="${sheet.columns.length + 2}" style="text-align:center;padding:24px;color:var(--text-muted);">${msg("لا توجد نتائج مطابقة", "No matching rows")}</td></tr>`;
+      }
     } else {
       pageRows.forEach((row) => {
         const tr = document.createElement("tr");
@@ -1698,49 +1710,193 @@
     });
   }
 
-  function openAddinPasteModal(sheet) {
+  function openAddinPasteModal(sheet, initialText = "") {
     const parser = window.ExcelPasteUI;
     if (!parser) return;
     const ar = state.lang === "ar";
+    const existingCols = [...sheet.columns];
+
+    const pState = {
+      rawText: initialText || "",
+      grid: [],
+      hasHeader: true,
+      userToggledHeader: false,
+      replaceExisting: false,
+      mappings: [],
+    };
+
+    function recompute(resetMaps = true) {
+      pState.grid = parser.parseClipboardGrid(pState.rawText);
+      if (!pState.userToggledHeader) {
+        pState.hasHeader = parser.autoDetectHasHeader(pState.grid, existingCols);
+      }
+      if (resetMaps) {
+        pState.mappings = parser.buildInitialMappings(pState.grid, pState.hasHeader, existingCols, ar);
+      }
+    }
+    recompute(true);
+
+    const sampleCols = existingCols.slice(0, 2);
+    const extraCol = ar ? "ملاحظات" : "Notes";
+    const sampleTsv = [
+      [...sampleCols, extraCol].join("\t"),
+      [...sampleCols.map((_, i) => (i === 0 ? "X-101" : "1500")), ar ? "منسوخ من إكسل" : "From Excel"].join("\t"),
+      [...sampleCols.map((_, i) => (i === 0 ? "X-102" : "2750")), ar ? "سطر ثاني" : "Second row"].join("\t"),
+    ].join("\n");
+
     openModal({
-      title: msg(`لصق سجلات وحقول من Excel ← ${sheet.name}`, `Paste Rows & Columns from Excel → ${sheet.name}`),
+      title: msg(`لصق سجلات وحقول من Excel ← ${sheet.name}`, `Paste Rows & Columns → ${sheet.name}`),
       bodyHtml: `
-        <div class="form-group">
-          <label>${msg("الصق الجدول المنسوخ من إكسل (Ctrl+V):", "Paste table copied from Excel (Ctrl+V):")}</label>
-          <textarea id="apRawText" class="input ep-paste-textarea" rows="5" placeholder="${esc(msg("انسخ خلايا من أي ملف إكسل ثم الصقها هنا...", "Copy cells from Excel and paste here..."))}"></textarea>
+        <div class="ep-paste-studio">
+          <div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:space-between;align-items:center;">
+            <span class="muted-text" style="font-size:11.5px;">${msg("انسخ جدولاً من Excel ثم الصقه هنا (Ctrl+V):", "Copy cells from Excel and paste below (Ctrl+V):")}</span>
+            <div style="display:flex;gap:5px;">
+              <button type="button" id="apClipBtn" class="btn btn-secondary btn-sm" style="height:27px;font-size:11px;">${msg("لصق تلقائي", "Read Clipboard")}</button>
+              <button type="button" id="apSampleBtn" class="btn btn-ghost btn-sm" style="height:27px;font-size:11px;">${msg("مثال", "Sample")}</button>
+            </div>
+          </div>
+          <textarea id="apRawText" class="input ep-paste-textarea" rows="3" placeholder="${esc(msg("اضغط هنا ثم Ctrl+V للصق السطور والأعمدة...", "Click here and press Ctrl+V..."))}">${esc(pState.rawText)}</textarea>
+          <div style="display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between;align-items:center;">
+            <label class="ep-check-option" style="font-size:12px;">
+              <input type="checkbox" id="apHasHeader" ${pState.hasHeader ? "checked" : ""} />
+              <span>${msg("الصف الأول عناوين حقول", "First row has headers")}</span>
+            </label>
+            <label class="ep-check-option" style="font-size:12px;">
+              <input type="checkbox" id="apReplaceChk" />
+              <span>${msg("استبدال السطور الحالية", "Replace current rows")}</span>
+            </label>
+          </div>
+          <div id="apPreviewBox" class="ep-preview-section"></div>
         </div>
-        <label class="ep-check-option">
-          <input type="checkbox" id="apHasHeader" checked />
-          <span>${msg("الصف الأول يحتوي على أسماء الحقول (تطابق تلقائي + إضافة حقول جديدة)", "First row has headers (auto-match + add new columns)")}</span>
-        </label>
-        <div id="apSummary" class="muted-text" style="font-size:12px;"></div>
       `,
       onMount: (body) => {
         const ta = body.querySelector("#apRawText");
         const chk = body.querySelector("#apHasHeader");
-        const sum = body.querySelector("#apSummary");
-        function refresh() {
-          const grid = parser.parseClipboardGrid(ta.value);
-          if (!grid.length) {
-            sum.textContent = msg("بانتظار لصق البيانات...", "Waiting for pasted data...");
+        const repChk = body.querySelector("#apReplaceChk");
+        const prev = body.querySelector("#apPreviewBox");
+
+        function renderPreview() {
+          if (!pState.grid.length) {
+            prev.innerHTML = `<div class="ep-empty-preview" style="padding:14px;">${msg("بانتظار لصق البيانات للمعاينة ومطابقة الحقول...", "Paste cells above to preview & map columns...")}</div>`;
             return;
           }
-          const maps = parser.buildInitialMappings(grid, chk.checked, sheet.columns, ar);
-          const rowsCnt = chk.checked ? Math.max(0, grid.length - 1) : grid.length;
-          const newColsCnt = maps.filter((m) => m.mode === "new").length;
-          sum.textContent = msg(
-            `تم رصد ${rowsCnt} سطر × ${grid[0].length} حقل${newColsCnt ? ` (منها ${newColsCnt} حقل جديد)` : ""}`,
-            `Detected ${rowsCnt} row(s) × ${grid[0].length} column(s)${newColsCnt ? ` (${newColsCnt} new)` : ""}`
-          );
+          const dataRows = pState.hasHeader ? pState.grid.slice(1) : pState.grid;
+          const colCount = pState.grid[0].length;
+          const matchedCnt = pState.mappings.filter((m) => m.mode === "existing").length;
+          const newCnt = pState.mappings.filter((m) => m.mode === "new" && String(m.newName || "").trim()).length;
+
+          const ths = [];
+          for (let j = 0; j < colCount; j++) {
+            const m = pState.mappings[j] || { mode: "new", targetCol: "", newName: `Col ${j + 1}` };
+            const srcLbl = pState.hasHeader ? pState.grid[0][j] || `Col ${j + 1}` : `#${j + 1}`;
+            const exOpts = existingCols
+              .map((ec) => `<option value="existing:${esc(ec)}" ${m.mode === "existing" && m.targetCol === ec ? "selected" : ""}>↳ ${esc(ec)}</option>`)
+              .join("");
+            ths.push(`
+              <th class="ep-map-th ${m.mode === "skip" ? "is-skipped" : ""}" style="min-width:145px;padding:7px;">
+                <div class="ep-map-th-top">
+                  <span class="ep-src-col-name">${esc(srcLbl)}</span>
+                  <span class="ep-col-badge ${m.mode === "new" ? "new" : m.mode === "existing" ? "match" : "skip"}">${
+                    m.mode === "new" ? "+ " + msg("جديد", "New") : m.mode === "existing" ? "✓" : "—"
+                  }</span>
+                </div>
+                <select class="select-sm ap-col-sel" data-idx="${j}">
+                  <option value="__new__" ${m.mode === "new" ? "selected" : ""}>+ ${msg("حقل جديد", "New Column")}</option>
+                  ${exOpts}
+                  <option value="__skip__" ${m.mode === "skip" ? "selected" : ""}>— ${msg("تجاهل", "Skip")} —</option>
+                </select>
+                ${
+                  m.mode === "new"
+                    ? `<input type="text" class="input ep-new-col-input ap-new-name" data-new-idx="${j}" value="${esc(m.newName)}" />`
+                    : ""
+                }
+              </th>
+            `);
+          }
+
+          const rowsHtml = dataRows.slice(0, 5).map(
+            (r) => `<tr>${r.map((c, idx) => `<td class="${pState.mappings[idx]?.mode === "skip" ? "ep-cell-skipped" : ""}">${esc(c)}</td>`).join("")}</tr>`
+          ).join("");
+
+          prev.innerHTML = `
+            <div class="ep-stats-strip">
+              <span class="ep-stat-chip accent">${msg(`السطور: ${dataRows.length}`, `Rows: ${dataRows.length}`)}</span>
+              <span class="ep-stat-chip">${msg(`مطابق: ${matchedCnt}`, `Matched: ${matchedCnt}`)}</span>
+              ${newCnt ? `<span class="ep-stat-chip new">+ ${msg(`حقول جديدة: ${newCnt}`, `New: ${newCnt}`)}</span>` : ""}
+            </div>
+            <div class="table-scroll ep-preview-table-wrap" style="max-height:185px;">
+              <table class="data-table ep-preview-table">
+                <thead><tr>${ths.join("")}</tr></thead>
+                <tbody>${rowsHtml}</tbody>
+              </table>
+            </div>
+          `;
+          if (window.SheetStudioCustomSelect) window.SheetStudioCustomSelect.scanAndEnhance(prev);
+
+          prev.querySelectorAll(".ap-col-sel").forEach((sel) => {
+            sel.addEventListener("change", () => {
+              const idx = Number(sel.dataset.idx);
+              const v = sel.value;
+              const cur = pState.mappings[idx];
+              if (v === "__new__") { cur.mode = "new"; cur.targetCol = ""; }
+              else if (v === "__skip__") { cur.mode = "skip"; cur.targetCol = ""; }
+              else if (v.startsWith("existing:")) { cur.mode = "existing"; cur.targetCol = v.slice(9); }
+              renderPreview();
+            });
+          });
+          prev.querySelectorAll(".ap-new-name").forEach((inp) => {
+            inp.addEventListener("input", () => {
+              const idx = Number(inp.dataset.newIdx);
+              if (pState.mappings[idx]) pState.mappings[idx].newName = inp.value;
+            });
+          });
         }
+
         ta.addEventListener("input", () => {
-          const grid = parser.parseClipboardGrid(ta.value);
-          chk.checked = parser.autoDetectHasHeader(grid, sheet.columns);
-          refresh();
+          pState.rawText = ta.value;
+          recompute(true);
+          chk.checked = pState.hasHeader;
+          renderPreview();
         });
-        chk.addEventListener("change", refresh);
-        refresh();
-        setTimeout(() => ta.focus(), 40);
+        chk.addEventListener("change", () => {
+          pState.userToggledHeader = true;
+          pState.hasHeader = chk.checked;
+          pState.mappings = parser.buildInitialMappings(pState.grid, pState.hasHeader, existingCols, ar);
+          renderPreview();
+        });
+        repChk.addEventListener("change", () => {
+          pState.replaceExisting = repChk.checked;
+        });
+        body.querySelector("#apClipBtn").addEventListener("click", async () => {
+          if (navigator.clipboard && typeof navigator.clipboard.readText === "function") {
+            try {
+              const txt = await navigator.clipboard.readText();
+              if (txt && txt.trim()) {
+                ta.value = txt;
+                pState.rawText = txt;
+                pState.userToggledHeader = false;
+                recompute(true);
+                chk.checked = pState.hasHeader;
+                renderPreview();
+                return;
+              }
+            } catch {
+              // fall back to Ctrl+V focus
+            }
+          }
+          ta.focus();
+        });
+        body.querySelector("#apSampleBtn").addEventListener("click", () => {
+          ta.value = sampleTsv;
+          pState.rawText = sampleTsv;
+          pState.userToggledHeader = false;
+          recompute(true);
+          chk.checked = pState.hasHeader;
+          renderPreview();
+        });
+
+        renderPreview();
+        if (!pState.rawText) setTimeout(() => ta.focus(), 40);
       },
       buttons: [
         { label: msg("إلغاء", "Cancel"), onClick: (c) => c() },
@@ -1748,30 +1904,35 @@
           label: msg("إدراج البيانات", "Import Data"),
           variant: "btn-primary",
           onClick: async (close) => {
-            const raw = $("apRawText").value;
-            const hasHeader = $("apHasHeader").checked;
-            const grid = parser.parseClipboardGrid(raw);
-            const dataRows = hasHeader ? grid.slice(1) : grid;
+            const dataRows = pState.hasHeader ? pState.grid.slice(1) : pState.grid;
             if (!dataRows.length) {
               showToast(msg("لا توجد سطور لإدراجها", "No data rows to import"), "warn");
               return;
             }
-            const maps = parser.buildInitialMappings(grid, hasHeader, sheet.columns, ar);
-            const finalCols = [...sheet.columns];
+            const finalCols = [...existingCols];
             const taken = new Set(finalCols);
-            const colTargets = maps.map((m, i) => {
+            const colTargets = pState.mappings.map((m, i) => {
+              if (m.mode === "skip") return null;
               if (m.mode === "existing" && m.targetCol) return m.targetCol;
               let base = String(m.newName || "").trim() || `Col ${i + 1}`;
+              if (existingCols.includes(base)) return base;
               let u = base, k = 2;
               while (taken.has(u)) u = `${base} (${k++})`;
               taken.add(u);
               finalCols.push(u);
               return u;
             });
-            const addedColCount = finalCols.length - sheet.columns.length;
+            if (colTargets.every((c) => c === null)) {
+              showToast(msg("اختر حقلاً واحداً على الأقل", "Map at least one column"), "warn");
+              return;
+            }
+            const addedColCount = finalCols.length - existingCols.length;
             const matrix = dataRows.map((cells) => {
               const rowObj = {};
-              colTargets.forEach((colName, idx) => { rowObj[colName] = coerceVal(cells[idx] ?? ""); });
+              colTargets.forEach((colName, idx) => {
+                if (!colName) return;
+                rowObj[colName] = coerceVal(cells[idx] ?? "");
+              });
               return finalCols.map((c) => rowObj[c] ?? "");
             });
 
@@ -1786,10 +1947,15 @@
                     hdrRange.values = [finalCols];
                     hdrRange.format.font.bold = true;
                   }
-                  const lastExcelRow = sheet.rows.length
+                  if (pState.replaceExisting && sheet.rows.length > 0) {
+                    const firstDataRow = sheet.headerRowIdx + 1;
+                    const lastOldRow = Math.max(...sheet.rows.map((r) => r._excelRow));
+                    ws.getRangeByIndexes(firstDataRow, sheet.startColIdx, lastOldRow - firstDataRow + 1, finalCols.length).clear(Excel.ClearApplyTo.contents);
+                  }
+                  const insertRow0 = !pState.replaceExisting && sheet.rows.length
                     ? Math.max(...sheet.rows.map((r) => r._excelRow)) + 1
                     : sheet.headerRowIdx + 1;
-                  const outRange = ws.getRangeByIndexes(lastExcelRow, sheet.startColIdx, matrix.length, finalCols.length);
+                  const outRange = ws.getRangeByIndexes(insertRow0, sheet.startColIdx, matrix.length, finalCols.length);
                   outRange.values = matrix;
                   outRange.format.autofitColumns();
                   await context.sync();
@@ -1799,7 +1965,9 @@
                 setLoading(false);
               }
             } else {
-              const existingMatrix = sheet.rows.map((r) => finalCols.map((c) => r.values[c] ?? ""));
+              const existingMatrix = pState.replaceExisting
+                ? []
+                : sheet.rows.map((r) => finalCols.map((c) => r.values[c] ?? ""));
               const rebuilt = parseGridToSheet(sheet.name, [finalCols, ...existingMatrix, ...matrix], sheet.headerRowIdx, sheet.startColIdx);
               const idx = state.sheets.findIndex((s) => s.name === sheet.name);
               if (idx >= 0) state.sheets[idx] = rebuilt;
@@ -2112,6 +2280,24 @@
 
     $("modalCloseBtn").addEventListener("click", closeModal);
     $("modalBackdrop").addEventListener("click", (e) => { if (e.target === $("modalBackdrop")) closeModal(); });
+
+    if (typeof document.addEventListener === "function") {
+      document.addEventListener("paste", (e) => {
+        if (state.activeView !== "sheet" || state.activeTab !== "data") return;
+        const backdrop = $("modalBackdrop");
+        if (backdrop && !backdrop.classList.contains("hidden")) return;
+        const active = document.activeElement;
+        if (active) {
+          const tag = (active.tagName || "").toUpperCase();
+          if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || active.isContentEditable) return;
+        }
+        const sh = getActiveSheet();
+        const clip = e.clipboardData ? e.clipboardData.getData("text/plain") : "";
+        if (!sh || !clip || !clip.trim()) return;
+        e.preventDefault();
+        openAddinPasteModal(sh, clip);
+      });
+    }
   }
 
   // --- Bootstrap Office.js (or Preview Fallback) ---
